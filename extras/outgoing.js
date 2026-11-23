@@ -1,0 +1,82 @@
+// extras/outgoing.js - other outgoing letters (not inspection forms), saved and printable.
+import { esc } from "../core/ui.js";
+import { saveDocument, SIGNATORY } from "../core/documents.js";
+import { setStatus } from "../core/letters.js";
+
+const PAGES = { a4: "210mm 297mm", short: "215.9mm 279.4mm", long: "215.9mm 330.2mm" };
+let cur = null;
+const todayISO = () => { const d = new Date(); return new Date(d.getTime() - d.getTimezoneOffset() * 6e4).toISOString().slice(0, 10); };
+const blank = () => ({ id: null, letterId: "", data: { paper: "a4", text: "m", date: todayISO(), salutation: "Sir/Madam:" } });
+export const startOutgoing = letter => { cur = blank(); if (letter) { cur.letterId = letter.id; cur.data.toOffice = letter.from || ""; cur.data.subject = "Re: " + (letter.subject || ""); } };
+export const openOutgoing = d => { cur = { id: d.id, letterId: d.letterId || "", data: JSON.parse(JSON.stringify(d.data || {})) }; };
+
+function render(sec, { user, letters, go }) {
+  if (!cur) cur = blank();
+  sec.id = "letter";                                        // print rules in style.css look for this id
+  const d = cur.data, v = k => esc(d[k] || "");
+  const inp = (k, label, type) => `<label class="fl1">${label}<input data-k="${k}"${type ? ` type="${type}"` : ""} value="${v(k)}"></label>`;
+  const sel = (k, list, def) => list.map(([val, name]) => `<option value="${val}"${(d[k] || def) === val ? " selected" : ""}>${name}</option>`).join("");
+  const linkable = letters.filter(l => l.status !== "Archive" || l.id === cur.letterId);
+  sec.innerHTML = `<h2 class="noprint">Outgoing letter</h2>
+  <div class="letter-wrap"><div class="card noprint">
+    <h3>Linked letter</h3>
+    <label class="fl1">Is this a reply to an incoming letter?<select data-link><option value="">(not linked)</option>${linkable.map(l => `<option value="${esc(l.id)}"${l.id === cur.letterId ? " selected" : ""}>${esc(l.subject)} - ${esc(l.from)}</option>`).join("")}</select></label>
+    <h3>Page</h3>
+    <div class="formrow"><label>Paper size<select data-k="paper">${sel("paper", [["a4", "A4"], ["short", "Short (8.5 x 11 in)"], ["long", "Long (8.5 x 13 in)"]], "a4")}</select></label>
+      <label>Text size<select data-k="text">${sel("text", [["s", "Small"], ["m", "Normal"], ["l", "Large"]], "m")}</select></label></div>
+    <h3>Letter</h3>
+    ${inp("date", "Date", "date")}${inp("toName", "To (name)")}${inp("toTitle", "Position")}${inp("toOffice", "Office / address")}
+    ${inp("subject", "Subject")}${inp("salutation", "Salutation")}
+    <label class="fl1">Body (leave a blank line between paragraphs)<textarea data-k="body" rows="10">${v("body")}</textarea></label>
+    <p class="note">Signed by: ${esc(SIGNATORY.name)}, ${esc(SIGNATORY.title)} (fixed on every document)</p>
+    <div class="tp-actions" style="justify-content:flex-start;flex-wrap:wrap">
+      <button type="button" class="btn" id="oSave">Save document</button>
+      <button type="button" class="btn alt" id="oPrint">Print</button>
+      <button type="button" class="btn alt" id="oDone">Save and mark letter Done</button>
+      <button type="button" class="btn alt" id="oNew">New blank letter</button></div>
+    <p class="note" id="oMsg" role="status"></p>
+  </div>
+  <div class="paper form-paper" id="paper">
+    <div class="lh"><img src="assets/sariaya-seal.png" alt="" onerror="this.style.visibility='hidden'"><div class="lhc">Republic of the Philippines<br>Region IV-A (CALABARZON)<br>Province of Quezon<br><b>MUNICIPALITY OF SARIAYA</b></div><img src="assets/menro-seal.png" alt="" onerror="this.style.visibility='hidden'"></div>
+    <div class="office">MUNICIPAL ENVIRONMENT AND NATURAL RESOURCES OFFICE</div>
+    <div class="od" id="p_date"></div><div class="od" id="p_to"></div><div class="od" id="p_subj"></div><div class="ob" id="p_body"></div>
+    <div class="osig"><b id="p_sign"></b><span id="p_title"></span></div>
+  </div></div>`;
+
+  const q = s => sec.querySelector(s), msg = q("#oMsg");
+  function paper() {
+    const fv = k => String(d[k] || "").trim(), pp = d.paper || "a4";
+    q("#paper").className = "paper form-paper " + pp + " t-" + (d.text || "m");
+    let pg = document.getElementById("pg");
+    if (!pg) { pg = document.createElement("style"); pg.id = "pg"; document.head.appendChild(pg); }
+    pg.textContent = "@page{size:" + (PAGES[pp] || PAGES.a4) + ";margin:12mm}";
+    q("#p_date").textContent = d.date ? new Date(d.date + "T00:00").toLocaleDateString("en-PH", { year: "numeric", month: "long", day: "numeric" }) : "";
+    q("#p_to").innerHTML = [fv("toName"), fv("toTitle"), fv("toOffice")].filter(Boolean).map((x, i) => i === 0 ? `<b>${esc(x)}</b>` : esc(x)).join("<br>") + (fv("salutation") ? `<p style="margin-top:4mm">${esc(fv("salutation"))}</p>` : "");
+    q("#p_subj").innerHTML = fv("subject") ? `<b>SUBJECT:</b> ${esc(fv("subject"))}` : "";
+    q("#p_body").innerHTML = fv("body").split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
+    q("#p_sign").textContent = SIGNATORY.name; q("#p_title").textContent = SIGNATORY.title;
+  }
+  paper();
+
+  sec.oninput = e => {
+    const t = e.target;
+    if (t.dataset.k) d[t.dataset.k] = t.value; else if ("link" in t.dataset) cur.letterId = t.value; else return;
+    paper();
+  };
+  async function save() {
+    msg.textContent = "Saving...";
+    try { cur.id = await saveDocument({ id: cur.id, kind: "other", letterId: cur.letterId, title: (d.subject || "Untitled letter").trim(), data: d }, user); msg.textContent = "Saved."; return true; }
+    catch (err) { msg.textContent = err.code === "permission-denied" ? "Your account is not allowed to do that." : "Could not save (" + (err.code || err.message) + ")."; return false; }
+  }
+  q("#oSave").onclick = save;
+  q("#oPrint").onclick = () => window.print();
+  q("#oNew").onclick = () => { if (confirm("Start a blank letter? Anything not saved will be lost.")) { cur = blank(); go("outgoing"); } };
+  q("#oDone").onclick = async () => {
+    const l = letters.find(x => x.id === cur.letterId);
+    if (!l) { msg.textContent = "Link this letter to an incoming letter first."; return; }
+    if (!(await save())) return;
+    try { if (l.status !== "Done") await setStatus(l, "Done", user); msg.textContent = "Saved, and the incoming letter is marked Done."; }
+    catch (err) { msg.textContent = "Saved, but the incoming letter could not be marked Done (" + (err.code || err.message) + ")."; }
+  };
+}
+export const outgoingPage = { id: "outgoing", label: "New document", static: true, render };

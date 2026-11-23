@@ -1,0 +1,47 @@
+/* sides.css - only the new pieces. The look itself still comes from style.css. */
+#loginBox{position:fixed;inset:0;z-index:40000;display:grid;place-items:center;padding:20px;background:#18392f}
+#loginBox[hidden]{display:none}
+#loginBox .lg-card{width:min(100%,380px);padding:30px 28px;border-radius:12px;background:#fff;box-shadow:0 20px 60px rgba(0,0,0,.3)}
+#loginBox .lg-brand{margin-bottom:20px;text-align:center}
+#loginBox .lg-brand b{display:block;color:#18392f;font-size:18px;letter-spacing:1px}
+#loginBox .lg-brand span{color:#737e77;font-size:12px}
+#loginBox label{margin-bottom:14px}
+#loginBox button{width:100%;padding:11px;border:0;border-radius:6px;background:#285743;color:#fff;font-size:14px;font-weight:600;cursor:pointer}
+#loginBox button:disabled{opacity:.6;cursor:wait}
+#loginBox .lg-msg{min-height:18px;margin:12px 0 0;color:#b5473c;font-size:12px;text-align:center}
+.side-foot .lo{margin-top:6px;padding:4px 10px;border:1px solid rgba(255,255,255,.3);border-radius:5px;background:none;color:#fff;font-size:11px;cursor:pointer;align-self:flex-start}
+.side-foot .lo:hover{background:rgba(255,255,255,.1)}
+.note{margin:10px 0 0;color:var(--muted);font-size:12px}
+tr.click{cursor:pointer}
+form label{margin-bottom:13px}
+.hist li b{color:var(--ink)}
+.dctl{display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px;margin:16px 0}
+.dctl label{margin:0;min-width:200px}
+/* outgoing letter preview */
+.od{margin:6mm 0 0}
+.ob{margin-top:5mm}
+.ob p{margin:0 0 3mm;text-align:justify;text-indent:12mm}
+.osig{margin-top:14mm;padding-left:55%}
+.osig b{display:block;padding-top:1.5mm;border-top:1px solid #000;text-align:center}
+.osig span{display:block;text-align:center}
+/* ---- TV display (new pieces; the base look is in style.css) ---- */
+body.tv-only .side, body.tv-only main{display:none}
+.tv-col.lc{display:flex;flex-direction:column;min-height:0}
+.tv-scroll{flex:1;min-height:0;overflow:hidden}
+.tvl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1.2vw;margin-bottom:.9vh;padding:1.3vh 1.2vw;background:rgba(255,255,255,.06);border-left:.3em solid #d5b36b;border-radius:.2em}
+.tvl-main b{display:block;font-weight:600;overflow-wrap:anywhere}
+.tvl-main span{display:block;margin-top:.2em;font-size:.75em;color:#b9cdbf}
+.tvl-meta{display:flex;flex-direction:column;align-items:flex-end;gap:.25em;font-size:.7em;color:#b9cdbf;text-align:right}
+.tvl-st{padding:.2em .7em;border-radius:.2em;background:#d5b36b;color:#18392f;font-style:normal;font-weight:700}
+.tvl-st[data-s="For Inspection"]{background:#8fb7cf}
+.tvl-st[data-s="Done"]{background:#9ad0a8}
+.tvl-st[data-s="Archive"]{background:#aab3ad}
+.tv-ticker{display:flex;align-items:center;overflow:hidden;border:1px solid rgba(213,179,107,.5);border-radius:.25em;background:rgba(0,0,0,.18)}
+.tv-tlabel{flex:none;padding:.7em 1.1em;background:#d5b36b;color:#18392f;font-size:.62em;font-weight:800;letter-spacing:.1em}
+.tv-tview{flex:1;min-width:0;overflow:hidden}
+.tv-track{display:flex;width:max-content;white-space:nowrap;animation:tvmarq 60s linear infinite}
+.tv-ticker:hover .tv-track{animation-play-state:paused}
+.tv-seg{padding:.7em 2.5em;font-size:.8em}
+.tv-seg b{color:#d5b36b}
+@keyframes tvmarq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
+@media(prefers-reduced-motion:reduce){.tv-track{animation-duration:200s!important}}
