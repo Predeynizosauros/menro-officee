@@ -45,3 +45,8 @@ body.tv-only .side, body.tv-only main{display:none}
 .tv-seg b{color:#d5b36b}
 @keyframes tvmarq{from{transform:translateX(0)}to{transform:translateX(-50%)}}
 @media(prefers-reduced-motion:reduce){.tv-track{animation-duration:200s!important}}
+/* letter photo */
+.prev{max-width:240px;max-height:180px;margin:0 0 13px;border:1px solid var(--line);border-radius:6px}
+.dimg{display:block;max-width:100%;max-height:420px;border:1px solid var(--line);border-radius:6px;cursor:zoom-in}
+.lbox{position:fixed;inset:0;z-index:50000;display:grid;place-items:center;padding:16px;background:rgba(0,0,0,.85);cursor:zoom-out}
+.lbox img{max-width:96vw;max-height:94vh;object-fit:contain}

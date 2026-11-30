@@ -1,6 +1,7 @@
 // sides/receiving.js - Jem: register incoming letters, and look at all letters (read-only).
 import { page, lettersTable } from "../core/ui.js";
 import { TYPES, registerLetter } from "../core/letters.js";
+import { compressImage, saveLetterImage, errText } from "../core/images.js";
 
 export const pages = [
   { id: "new", label: "Register letter", static: true, render: (sec, { user }) => {
@@ -12,15 +13,26 @@ export const pages = [
           <div class="formrow"><label>Letter type<select name="type">${TYPES.map(t => `<option>${t}</option>`).join("")}</select></label>
             <label>Reference number (optional)<input name="ref" maxlength="80"></label></div>
           <label>Remarks (optional)<textarea name="remarks" rows="2"></textarea></label>
+          <label>Photo of the letter (optional)<input type="file" name="photo" accept="image/*"></label><img id="regPrev" class="prev" alt="" hidden>
           <div class="tp-actions"><button class="btn" type="submit">Save letter</button></div>
           <p class="note" id="regMsg" role="status"></p></form></div>`);
       const f = sec.querySelector("#regForm"), msg = sec.querySelector("#regMsg");
+      const prev = sec.querySelector("#regPrev");
+      f.photo.onchange = () => { const x = f.photo.files[0]; prev.hidden = !x; if (x) prev.src = URL.createObjectURL(x); };
       f.onsubmit = async e => {
         e.preventDefault();
         const v = Object.fromEntries(new FormData(f)); v.subject = v.subject.trim(); v.from = v.from.trim();
         if (!v.subject || !v.from) { msg.textContent = "Please fill in the subject and the sender / office."; return; }
         f.querySelector("button").disabled = true; msg.textContent = "Saving...";
-        try { await registerLetter(v, user); f.reset(); msg.textContent = "Saved. The letter is now For Review and Jean can see it."; }
+        try {
+          const file = f.photo.files[0]; delete v.photo;
+          const pic = file ? await compressImage(file) : null;          // shrink first, so a bad file stops before anything is saved
+          const id = await registerLetter(v, user);
+          let extra = "";
+          if (pic) { try { await saveLetterImage(id, pic, user); } catch (e2) { extra = " The photo could not be saved (" + errText(e2) + "). You can add it from the letter's page."; } }
+          f.reset(); prev.hidden = true;
+          msg.textContent = "Saved. The letter is now For Review and Jean can see it." + extra;
+        }
         catch (err) { msg.textContent = err.code === "permission-denied" ? "Your account is not allowed to do that." : "Could not save (" + (err.code || err.message) + ")."; }
         f.querySelector("button").disabled = false;
       };

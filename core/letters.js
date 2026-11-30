@@ -7,7 +7,7 @@ export const PEOPLE = ["CJ", "Zeus", "Alan", "Jason", "Sir JC"];
 
 // Which statuses each role may set. Only Sir JC can set Archive.
 // (The Firestore rules enforce the same thing on the server.)
-const ALLOWED = { menro: STATUSES, approval: ["For Review", "For Inspection"], archiving: ["For Inspection", "Done"], receiving: [] };
+const ALLOWED = { menro: STATUSES, approval: [], archiving: ["For Inspection", "Done"], receiving: [] };
 export const canSetStatus = (role, from, to) =>
   role === "menro" ? STATUSES.includes(to) : (ALLOWED[role] || []).includes(to) && from !== "Archive";
 
@@ -50,7 +50,7 @@ export async function importOld(by) {
 export const TYPES = ["Inspection", "Permit", "Complaint", "Request", "Notice of Meeting", "Other"];
 
 // Who may do what (the Firestore rules enforce the same on the server).
-const CAN = { assign: ["approval", "menro"], forward: ["approval"], ret: ["menro"] };
+const CAN = { assign: ["menro"], forward: ["approval"], ret: ["menro"] };
 export const permit = (action, role) => (CAN[action] || []).includes(role);
 const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
 
