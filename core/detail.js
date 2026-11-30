@@ -1,5 +1,6 @@
 // core/detail.js - one letter on screen: details, the controls THIS role may use, and the history.
 import { esc, badge, fmtWhen } from "./ui.js";
+import { takePhoto } from "./camera.js";
 import { imageCache, compressImage, getLetterImage, saveLetterImage, deleteLetterImage, errText } from "./images.js";
 import { STATUSES, PEOPLE, canSetStatus, permit, isForwarded, setStatus, assign, forward, returnToJean } from "./letters.js";
 
@@ -33,7 +34,7 @@ export function renderDetail(sec, l, user, close) {
     </dl>
     ${ctl.length ? `<div class="dctl">${ctl.join("")}</div>` : ""}<p class="note" id="dMsg" role="status"></p></div>
     <div class="card"><h3>Letter photo</h3><div id="dImgBox"><p class="empty">Loading photo...</p></div>
-      ${canAttach ? `<div class="dctl"><label>${"Add or replace the photo"}<input type="file" id="dFile" accept="image/*"></label>${user.role === "menro" ? '<button type="button" class="btn alt" id="dImgDel">Remove photo</button>' : ""}</div>` : ""}
+      ${canAttach ? `<div class="dctl"><label>${"Add or replace the photo"}<input type="file" id="dFile" accept="image/*"></label><button type="button" class="btn alt" id="dCam">Take a photo</button>${user.role === "menro" ? '<button type="button" class="btn alt" id="dImgDel">Remove photo</button>' : ""}</div>` : ""}
       <p class="note" id="dImgMsg" role="status"></p></div>
     <div class="card"><h3>History</h3><ul class="hist">${hist}</ul></div>`;
 
@@ -71,6 +72,13 @@ export function renderDetail(sec, l, user, close) {
     try { const u = await compressImage(file); await saveLetterImage(l.id, u, user); show(u); imsg.textContent = "Photo saved."; }
     catch (err) { imsg.textContent = errText(err); }
     e.target.value = "";
+  });
+  on("#dCam", "click", async () => {
+    try {
+      const b = await takePhoto(); if (!b) return;
+      imsg.textContent = "Saving the photo...";
+      const u = await compressImage(b); await saveLetterImage(l.id, u, user); show(u); imsg.textContent = "Photo saved.";
+    } catch (err) { imsg.textContent = errText(err); }
   });
   on("#dImgDel", "click", async () => {
     if (!confirm("Remove the photo of this letter?")) return;
