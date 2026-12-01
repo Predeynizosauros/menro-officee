@@ -4,10 +4,10 @@ import { saveDocument, SIGNATORY } from "../core/documents.js";
 import { setStatus } from "../core/letters.js";
 
 const ROWS = [{ k: "ecc", t: "ECC", p: 1 }, { k: "cnc", t: "CNC", p: 1 }, { k: "isag", t: "ISAG", p: 1 }, { k: "pco", t: "PCO ACCREDITATION / PCO ID" }, { k: "brgy", t: "BRGY. PERMIT" }, { k: "biz", t: "BUSINESS PERMIT" }, { k: "prov", t: "PROVINCIAL LGU PERMIT" }, { k: "swm", t: "SOLID WASTE MANAGEMENT SYSTEM" }];
-const PAGES = { a4: "210mm 297mm", short: "215.9mm 279.4mm", long: "215.9mm 330.2mm" };
+const PAGES = { a4: "210mm 297mm", short: "215.9mm 279.4mm", long: "215.9mm 355.6mm" };
 let cur = null;                                            // the document being edited
 
-const blank = user => ({ id: null, letterId: "", data: { paper: "a4", text: "m", prep: user.name, preptitle: "MENRO STAFF", c: {}, p: {} } });
+const blank = user => ({ id: null, letterId: "", data: { paper: "long", text: "m", prep: user.name, preptitle: "MENRO STAFF", c: {}, p: {} } });
 export const startNew = (user, letter) => { cur = blank(user); if (letter) { cur.letterId = letter.id; cur.data.estab = letter.from || ""; } };
 export const openDoc = d => { cur = { id: d.id, letterId: d.letterId || "", data: JSON.parse(JSON.stringify(d.data || {})) }; cur.data.c = cur.data.c || {}; cur.data.p = cur.data.p || {}; };
 
@@ -23,7 +23,7 @@ function render(sec, { user, letters, go }) {
     <h3>Linked letter</h3>
     <label class="fl1">Which incoming letter is this for?<select data-link><option value="">(not linked)</option>${linkable.map(l => `<option value="${esc(l.id)}"${l.id === cur.letterId ? " selected" : ""}>${esc(l.subject)} - ${esc(l.from)}</option>`).join("")}</select></label>
     <h3>Page</h3>
-    <div class="formrow"><label>Paper size<select data-k="paper">${opt("a4", "paper", "a4")}A4</option>${opt("short", "paper")}Short (8.5 x 11 in)</option>${opt("long", "paper")}Long (8.5 x 13 in)</option></select></label>
+    <div class="formrow"><label>Paper size<select data-k="paper">${opt("a4", "paper")}A4</option>${opt("short", "paper")}Short (8.5 x 11 in)</option>${opt("long", "paper", "long")}Long (8.5 x 14 in)</option></select></label>
       <label>Text size<select data-k="text">${opt("s", "text")}Small</option>${opt("m", "text", "m")}Normal</option>${opt("l", "text")}Large</option></select></label></div>
     <h3>Establishment</h3>
     <div class="formrow">${inp("mie", "MIE No.")}${inp("dinsp", "Date inspected", "date")}</div>
@@ -54,6 +54,7 @@ function render(sec, { user, letters, go }) {
     <table class="chk-t"><thead><tr><th>YES</th><th>NO</th><th>PARTIAL</th><th>N/A</th><th>COMPLIANCE</th></tr></thead><tbody id="o_chk"></tbody></table>
     <div class="box"><div class="rh">Environment Inspections/Findings:</div><div id="o_find"></div><div class="rh">Recommended Actions:</div><div id="o_act"></div></div>
     <div class="sigs"><div><span class="sg">PREPARED by: <b id="o_prep"></b></span><span id="o_preptitle"></span></div><div><span class="sg">FOR. <b id="o_sign"></b></span><span id="o_signtitle"></span></div></div>
+    <div class="pfoot">Municipal Hall, Mabini St., Poblacion 6, Sariaya, Quezon 4322<br>(042) 911-5891 &nbsp;&middot;&nbsp; menro.sariaya@gmail.com</div>
   </div></div>`;
 
   const q = s => sec.querySelector(s), msg = q("#iMsg");

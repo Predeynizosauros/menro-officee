@@ -58,3 +58,37 @@ body.tv-only .side, body.tv-only main{display:none}
 .gal{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:6px}
 .gi{margin:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
 .gi .dimg{max-height:220px}
+/* activity report pages (8.5 x 11 in, same heading on every page) */
+.rpages{display:flex;flex-direction:column;gap:18px;align-items:flex-start;overflow-x:auto;padding-bottom:6px}
+.rpage{flex:none;display:flex;flex-direction:column;width:215.9mm;height:279.4mm;padding:8mm 10mm 5mm;overflow:hidden;background:#fff;color:#000;font:12pt/1.4 Cambria,"Times New Roman",serif;box-shadow:0 0 0 1px #c9d1cd,0 6px 18px rgba(0,0,0,.12)}
+.rpage .rh,.rpage .rf{display:block;width:100%;flex:none}
+.rmain{flex:1;min-height:0;display:flex;flex-direction:column;padding:2mm 8mm}
+.rt{margin:6mm 0 5mm;font:700 17pt Cambria,"Times New Roman",serif;text-align:center}
+.rt2{margin:4mm 0 4mm;font:700 14pt Cambria,"Times New Roman",serif;text-align:center}
+.rbody p{margin:0 0 4mm;text-align:justify}
+.rbody p:first-child{text-indent:12mm}
+.blank{color:#888;letter-spacing:1px}
+.rsig{width:60%;margin:auto 0 8mm auto}
+.rsig .rn{text-align:center;margin-bottom:12mm}
+.rsig b{display:block;text-align:right}
+.rsig i{display:block;text-align:center}
+.rgrid{flex:1;min-height:0;display:grid;grid-template-columns:1fr 1fr;grid-template-rows:1fr 1fr;gap:5mm}
+.rgrid figure{margin:0;min-height:0;display:flex;flex-direction:column;gap:1mm}
+.rgrid figure img{flex:1;min-height:0;width:100%;object-fit:cover;border:1px solid #999}
+.rgrid figcaption{min-height:5mm;font-size:9.5pt;text-align:center}
+@media print{
+  #letter .rpages{display:block;overflow:visible;padding:0}
+  #letter .rpage{width:215.9mm;height:279.4mm;margin:0;box-shadow:none;break-after:page;page-break-after:always}
+  #letter .rpage:last-child{break-after:auto;page-break-after:auto}
+}
+/* inspection form: matches the new reference (Legal paper, address footer, bold findings, underlined names) */
+.form-paper.long{aspect-ratio:8.5/14}
+#letter .chk-t td.lab{font-weight:400}
+#letter .box .fi{font-weight:700}
+#letter .sigs .sg{flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:1.5mm;font-weight:700}
+#letter .sigs .sg b{display:inline;padding:0;border-top:0;text-align:left;text-decoration:underline}
+#letter .sigs>div>span:last-child{padding-left:20mm;text-align:left}
+.pfoot{margin-top:8mm;text-align:center;font-size:7.5pt;line-height:1.35;color:#222}
+@media print{
+  #letter .pfoot{position:fixed;left:0;right:0;bottom:0;margin:0}
+}

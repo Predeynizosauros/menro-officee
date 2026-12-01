@@ -1,6 +1,7 @@
 // sides/menro.js - Sir JC. Round 1: dashboard counts, all letters, archive, and the one-time import.
 import { inspectionPage } from "../extras/inspection.js";
 import { outgoingPage } from "../extras/outgoing.js";
+import { reportPage } from "../extras/report.js";
 import { tvPage } from "../extras/tv.js";
 import { documentsPage } from "../extras/documents.js";
 import { schedulePage } from "../extras/schedule.js";
@@ -36,4 +37,4 @@ export const pages = [
       page(sec, "Archive", "Letters you authorized for the archive.", `<div class="card">${lettersTable(letters.filter(l => l.status === "Archive"))}</div>`) }
 ];
 pages.push(schedulePage);
-pages.push(documentsPage, inspectionPage, outgoingPage, tvPage);
+pages.push(documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
