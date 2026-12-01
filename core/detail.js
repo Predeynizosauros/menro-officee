@@ -1,7 +1,7 @@
 // core/detail.js - one letter on screen: details, the controls THIS role may use, and the history.
 import { esc, badge, fmtWhen } from "./ui.js";
 import { takePhoto } from "./camera.js";
-import { imageCache, compressImage, getLetterImage, saveLetterImage, deleteLetterImage, errText } from "./images.js";
+import { imageCache, MAX_PHOTOS, compressImage, getLetterImages, addLetterImage, deleteLetterImage, errText } from "./images.js";
 import { STATUSES, PEOPLE, canSetStatus, permit, isForwarded, setStatus, assign, forward, returnToJean } from "./letters.js";
 
 export function renderDetail(sec, l, user, close) {
@@ -33,8 +33,8 @@ export function renderDetail(sec, l, user, close) {
       ${r("Registered by", esc(l.createdBy))}${r("Last updated by", esc(l.updatedBy))}${r("Remarks", esc(l.remarks))}
     </dl>
     ${ctl.length ? `<div class="dctl">${ctl.join("")}</div>` : ""}<p class="note" id="dMsg" role="status"></p></div>
-    <div class="card"><h3>Letter photo</h3><div id="dImgBox"><p class="empty">Loading photo...</p></div>
-      ${canAttach ? `<div class="dctl"><label>${"Add or replace the photo"}<input type="file" id="dFile" accept="image/*"></label><button type="button" class="btn alt" id="dCam">Take a photo</button>${user.role === "menro" ? '<button type="button" class="btn alt" id="dImgDel">Remove photo</button>' : ""}</div>` : ""}
+    <div class="card"><h3>Letter photos</h3><div id="dImgBox" class="gal"><p class="empty">Loading photos...</p></div>
+      ${canAttach ? `<div class="dctl"><label>Add photos<input type="file" id="dFile" accept="image/*" multiple></label><button type="button" class="btn alt" id="dCam">Take a photo</button></div>` : ""}
       <p class="note" id="dImgMsg" role="status"></p></div>
     <div class="card"><h3>History</h3><ul class="hist">${hist}</ul></div>`;
 
@@ -57,31 +57,42 @@ export function renderDetail(sec, l, user, close) {
   on("#dRet", "click", () => run(() => returnToJean(l, user)));
   on("#dArc", "click", () => confirm("Authorize this letter for the Archive? It moves to the Archive page.") && run(() => setStatus(l, "Archive", user)));
 
-  // ---- the photo ----
+  // ---- the photos ----
   const box = sec.querySelector("#dImgBox"), imsg = sec.querySelector("#dImgMsg"), key = String(l.id);
-  const show = u => { if (box.isConnected) box.innerHTML = u ? `<img class="dimg" src="${u}" alt="Photo of the letter" title="Click to enlarge">` : '<p class="empty">No photo attached.</p>'; };
-  if (imageCache.has(key)) show(imageCache.get(key));
-  else getLetterImage(l.id).then(u => { imageCache.set(key, u); show(u); }).catch(() => { if (box.isConnected) box.innerHTML = '<p class="empty">Could not load the photo.</p>'; });
-  box.onclick = e => {
-    const img = e.target.closest("img"); if (!img) return;
-    const lb = document.createElement("div"); lb.className = "lbox"; lb.innerHTML = `<img src="${img.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb);
+  const showList = list => {
+    if (!box.isConnected) return;
+    box.innerHTML = list.length
+      ? list.map(p => `<figure class="gi"><img class="dimg" src="${p.data}" alt="Photo ${p.n} of the letter" title="Click to enlarge">${user.role === "menro" ? `<button type="button" class="tk-act" data-del="${p.n}">Remove</button>` : ""}</figure>`).join("") + `<p class="note" style="width:100%">${list.length} of ${MAX_PHOTOS} photos</p>`
+      : '<p class="empty">No photos attached.</p>';
   };
+  if (imageCache.has(key)) showList(imageCache.get(key));
+  else getLetterImages(l.id).then(list => { imageCache.set(key, list); showList(list); }).catch(() => { if (box.isConnected) box.innerHTML = '<p class="empty">Could not load the photos.</p>'; });
+  box.onclick = async e => {
+    const img = e.target.closest("img");
+    if (img) { const lb = document.createElement("div"); lb.className = "lbox"; lb.innerHTML = `<img src="${img.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); return; }
+    const del = e.target.closest("[data-del]");
+    if (del && confirm("Remove this photo?")) {
+      try { await deleteLetterImage(l.id, +del.dataset.del); showList(imageCache.get(key) || []); imsg.textContent = "Photo removed."; } catch (err) { imsg.textContent = errText(err); }
+    }
+  };
+  async function addAll(list) {
+    imsg.textContent = "Saving...";
+    try {
+      for (const b of list) {
+        if ((imageCache.get(key) || []).length >= MAX_PHOTOS) { imsg.textContent = "A letter can have up to " + MAX_PHOTOS + " photos."; showList(imageCache.get(key)); return; }
+        await addLetterImage(l.id, await compressImage(b), user);
+      }
+      showList(imageCache.get(key) || []); imsg.textContent = "Saved.";
+    } catch (err) { imsg.textContent = errText(err); }
+  }
   on("#dFile", "change", async e => {
-    const file = e.target.files[0]; if (!file) return;
-    imsg.textContent = "Saving the photo...";
-    try { const u = await compressImage(file); await saveLetterImage(l.id, u, user); show(u); imsg.textContent = "Photo saved."; }
-    catch (err) { imsg.textContent = errText(err); }
-    e.target.value = "";
+    if (!imageCache.has(key)) imageCache.set(key, await getLetterImages(l.id));   // make sure we know the free spots
+    const list = [...e.target.files]; e.target.value = ""; if (list.length) addAll(list);
   });
   on("#dCam", "click", async () => {
     try {
-      const b = await takePhoto(); if (!b) return;
-      imsg.textContent = "Saving the photo...";
-      const u = await compressImage(b); await saveLetterImage(l.id, u, user); show(u); imsg.textContent = "Photo saved.";
+      if (!imageCache.has(key)) imageCache.set(key, await getLetterImages(l.id));
+      const b = await takePhoto(); if (b) addAll([b]);
     } catch (err) { imsg.textContent = errText(err); }
-  });
-  on("#dImgDel", "click", async () => {
-    if (!confirm("Remove the photo of this letter?")) return;
-    try { await deleteLetterImage(l.id); show(null); imsg.textContent = "Photo removed."; } catch (err) { imsg.textContent = errText(err); }
   });
 }

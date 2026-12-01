@@ -54,3 +54,7 @@ body.tv-only .side, body.tv-only main{display:none}
 .cam{position:fixed;inset:0;z-index:60000;display:flex;flex-direction:column;background:#000}
 .cam video,.cam canvas{flex:1;min-height:0;width:100%;object-fit:contain;background:#000}
 .cam-bar{display:flex;flex-wrap:wrap;justify-content:center;gap:10px;padding:14px;background:#111}
+/* several photos */
+.gal{display:flex;flex-wrap:wrap;gap:12px;margin-bottom:6px}
+.gi{margin:0;display:flex;flex-direction:column;align-items:flex-start;gap:6px}
+.gi .dimg{max-height:220px}

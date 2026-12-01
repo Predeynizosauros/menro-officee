@@ -1,10 +1,13 @@
-// core/images.js - one photo per letter, shrunk in the browser and kept in the database.
-// (Firebase's own file storage needs a paid plan, so the picture is stored as a small JPEG instead.)
+// core/images.js - up to 5 photos per letter, shrunk in the browser and kept in the database.
+// (Firebase's own file storage needs a paid plan, so each picture is stored as a small JPEG instead.)
 import { db } from "./firebase.js";
 import { doc, getDoc, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
-export const imageCache = new Map();            // letterId -> picture text, or null when there is none
+export const MAX_PHOTOS = 5;
+export const imageCache = new Map();            // letterId -> [{n, data}, ...]
 export const errText = err => err.code === "permission-denied" ? "Your account is not allowed to do that." : (err.message || err.code || "Something went wrong.");
+// Photo 1 keeps the plain letter id (so photos saved before this change still work); the others add _2, _3...
+const pid = (letterId, n) => n === 1 ? String(letterId) : String(letterId) + "_" + n;
 
 // Makes a phone photo small enough: longest side 1600px, then smaller if still too heavy.
 export async function compressImage(file) {
@@ -26,15 +29,25 @@ export async function compressImage(file) {
   } finally { URL.revokeObjectURL(url); }
 }
 
-export async function getLetterImage(letterId) {
-  const s = await getDoc(doc(db, "letterImages", String(letterId)));
-  return s.exists() ? s.data().data : null;
+export async function getLetterImages(letterId) {
+  const got = await Promise.all(Array.from({ length: MAX_PHOTOS }, (_, i) => i + 1).map(async n => {
+    const s = await getDoc(doc(db, "letterImages", pid(letterId, n)));
+    return s.exists() ? { n, data: s.data().data } : null;
+  }));
+  return got.filter(Boolean);
 }
-export async function saveLetterImage(letterId, dataUrl, user) {
-  await setDoc(doc(db, "letterImages", String(letterId)), { data: dataUrl, createdBy: user.name, createdAt: new Date().toISOString() });
-  imageCache.set(String(letterId), dataUrl);
+export async function saveLetterImageAt(letterId, n, dataUrl, user) {
+  await setDoc(doc(db, "letterImages", pid(letterId, n)), { data: dataUrl, createdBy: user.name, createdAt: new Date().toISOString() });
 }
-export async function deleteLetterImage(letterId) {
-  await deleteDoc(doc(db, "letterImages", String(letterId)));
-  imageCache.set(String(letterId), null);
+// Adds one photo in the first free spot and keeps the cache in step.
+export async function addLetterImage(letterId, dataUrl, user) {
+  const list = imageCache.get(String(letterId)) || [];
+  const n = [1, 2, 3, 4, 5].find(x => !list.some(p => p.n === x));
+  if (!n) throw new Error("A letter can have up to " + MAX_PHOTOS + " photos.");
+  await saveLetterImageAt(letterId, n, dataUrl, user);
+  imageCache.set(String(letterId), [...list, { n, data: dataUrl }].sort((a, b) => a.n - b.n));
+}
+export async function deleteLetterImage(letterId, n) {
+  await deleteDoc(doc(db, "letterImages", pid(letterId, n)));
+  imageCache.set(String(letterId), (imageCache.get(String(letterId)) || []).filter(p => p.n !== n));
 }
