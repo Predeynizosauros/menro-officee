@@ -39,13 +39,13 @@ function autoScroll(box) {
 
 export function openTV(first, { kiosk = false } = {}) {
   closeTV();
-  let data = { letters: first.letters || [], events: first.events || [] }, view = "all", level = 0, stopScroll = null, lastTicker = "";
+  let data = { letters: first.letters || [], events: first.events || [], prs: first.prs || [] }, view = "all", level = 0, stopScroll = null, lastTicker = "";
   const el = document.createElement("div");
   el.className = "tv"; el.id = "tv";
   el.innerHTML = `<header class="tv-top"><div><b>MUNICIPAL ENVIRONMENT AND NATURAL RESOURCES OFFICE</b><span>Sariaya, Quezon</span></div><div class="tv-clock"><b id="tvTime"></b><span id="tvDate"></span></div></header>
     <div class="tv-body" id="tvBody"></div>
     <div class="tv-ticker"><span class="tv-tlabel">LATEST LETTER UPDATES</span><div class="tv-tview"><div class="tv-track" id="tvTrack"></div></div></div>
-    <footer class="tv-foot"><div class="tv-views" role="group" aria-label="Display view"><button type="button" data-v="all" class="on">Combined</button><button type="button" data-v="letters">Letters</button><button type="button" data-v="sched">Schedule</button><button type="button" id="tvLevel"></button></div>
+    <footer class="tv-foot"><div class="tv-views" role="group" aria-label="Display view"><button type="button" data-v="all" class="on">Combined</button><button type="button" data-v="letters">Letters</button><button type="button" data-v="sched">Schedule</button><button type="button" data-v="pr">PR</button><button type="button" id="tvLevel"></button></div>
       <div class="tv-views"><button type="button" id="tvFull">Full screen</button>${kiosk ? '<button type="button" id="tvOut">Log out</button>' : '<button type="button" id="tvExit">Exit TV mode</button>'}</div></footer>`;
   document.body.appendChild(el);
   const q = s => el.querySelector(s);
@@ -67,18 +67,27 @@ export function openTV(first, { kiosk = false } = {}) {
     if (stopScroll) { stopScroll(); stopScroll = null; }
     const body = q("#tvBody"), L = '<div class="tv-col lc"><h2 id="tvCount">Letter Tracker</h2><div class="tv-scroll" id="tvScroll"><div id="tvList"></div></div></div>';
     const S = '<div class="tv-col" id="tvHead"></div><div class="tv-col" id="tvDept"></div>';
-    body.style.gridTemplateColumns = view === "all" ? "1.7fr 1fr 1fr" : view === "letters" ? "1fr" : "";
-    body.innerHTML = view === "all" ? L + S : view === "letters" ? L : S;
+    const P = '<div class="tv-col lc"><h2 id="tvPrCount">Purchase Requests</h2><div class="tv-scroll" id="tvPrScroll"><div id="tvPrList"></div></div></div>';
+    body.style.gridTemplateColumns = view === "all" ? "1.5fr 1fr 1fr 1fr" : view === "letters" || view === "pr" ? "1fr" : "";
+    body.innerHTML = view === "all" ? L + P + S : view === "letters" ? L : view === "pr" ? P : S;
     q("#tvLevel").textContent = LEVELS[level];
     el.querySelectorAll("[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === view));
     fill(); fillSched();
-    if (q("#tvScroll")) stopScroll = autoScroll(q("#tvScroll"));
+    const s1 = q("#tvScroll") ? autoScroll(q("#tvScroll")) : null, s2 = q("#tvPrScroll") ? autoScroll(q("#tvPrScroll")) : null;
+    stopScroll = () => { if (s1) s1(); if (s2) s2(); };
   }
   function fill() {                                           // updates the letters and the ticker without touching the scroll position
     const list = rows(), box = q("#tvList");
     if (box) { box.innerHTML = list.map(lrow).join("") || "<p>No letters to show.</p>"; q("#tvCount").textContent = "Letter Tracker (" + list.length + ")"; }
-    const latest = [...data.letters].sort((a, b) => String(b.updatedAt || b.receivedAt || b.received || "").localeCompare(String(a.updatedAt || a.receivedAt || a.received || ""))).slice(0, 10);
-    const html = latest.length ? latest.map(l => `<span class="tv-seg">${esc(l.subject)} &ndash; ${esc(l.from)} &ndash; <b>${esc(l.status)}</b> &ndash; Assigned to ${esc(l.holder || "Unassigned")}</span>`).join("") : '<span class="tv-seg">No letters yet</span>';
+    const prList = data.prs.filter(x => x.office !== "Completed"), prBox = q("#tvPrList");
+    if (prBox) {
+      prBox.innerHTML = prList.map(x => `<div class="tvl"><div class="tvl-main"><b>${esc(x.title)}</b><span>${x.prNo ? "PR No. " + esc(x.prNo) : "Purchase request"}</span></div><div class="tvl-meta"><em class="tvl-st">${esc(x.office)}</em><span>Updated ${fmtWhen(x.updatedAt)}</span></div></div>`).join("") || "<p>No purchase requests in progress.</p>";
+      q("#tvPrCount").textContent = "Purchase Requests (" + prList.length + ")";
+    }
+    const stamp = x => String(x.updatedAt || x.receivedAt || x.received || "");
+    const items = [...data.letters.map(l => ({ t: stamp(l), h: `${esc(l.subject)} &ndash; ${esc(l.from)} &ndash; <b>${esc(l.status)}</b> &ndash; Assigned to ${esc(l.holder || "Unassigned")}` })),
+      ...data.prs.map(x => ({ t: stamp(x), h: `PR: ${esc(x.title)} &ndash; now at <b>${esc(x.office)}</b>` }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 10);
+    const html = items.length ? items.map(i => `<span class="tv-seg">${i.h}</span>`).join("") : '<span class="tv-seg">No updates yet</span>';
     if (html !== lastTicker) {                                // only restart the ticker when its text really changed
       lastTicker = html;
       const tr = q("#tvTrack"); tr.innerHTML = html + html;
@@ -109,7 +118,7 @@ export function openTV(first, { kiosk = false } = {}) {
   if (!kiosk) { try { const p = el.requestFullscreen && el.requestFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
 
   inst = {
-    update(d) { data = { letters: d.letters || data.letters, events: d.events || data.events }; fill(); fillSched(); },
+    update(d) { data = { letters: d.letters || data.letters, events: d.events || data.events, prs: d.prs || data.prs }; fill(); fillSched(); },
     destroy() {
       clearInterval(clock); if (stopScroll) stopScroll(); document.removeEventListener("keydown", onKey);
       el.remove(); document.body.classList.remove("tv-on");
@@ -123,5 +132,5 @@ export const tvPage = { id: "tv", label: "TV Display", render: (sec, ctx) => {
   page(sec, "TV Display", "A read-only screen for the office TV: letters, the schedule, and a moving ticker.",
     `<div class="card"><button type="button" class="btn" id="tvOpen">Open TV Display</button>
       <p class="note">Press Esc to leave it. The TV in the office should log in with its own account, so it stays read-only.</p></div>`);
-  sec.querySelector("#tvOpen").onclick = () => openTV({ letters: ctx.letters, events: ctx.events });
+  sec.querySelector("#tvOpen").onclick = () => openTV({ letters: ctx.letters, events: ctx.events, prs: ctx.prs });
 } };

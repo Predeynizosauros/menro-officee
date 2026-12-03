@@ -1,0 +1,102 @@
+// extras/pr.js - the Purchase Requests page: list, new PR (Sir JC), photos and "where is it now" (Sir JC and Sir Zeus).
+import { esc, fmtWhen, page } from "../core/ui.js";
+import { OFFICES, DONE, MAX_PR_PHOTOS, prImgCache, canUpdatePR, createPR, updatePR, deletePR, getPrPhotos, addPrPhoto, deletePrPhoto } from "../core/pr.js";
+import { compressImage, errText } from "../core/images.js";
+import { takePhoto } from "../core/camera.js";
+
+const st = { tab: "active", open: null, form: false };
+
+function render(sec, ctx) {
+  const again = () => render(sec, ctx);
+  const pr = st.open ? ctx.prs.find(p => p.id === st.open) : null;
+  if (pr) return detail(sec, ctx, pr, again);
+  st.open = null;
+  const { user, prs } = ctx, isJC = user.role === "menro";
+  const list = prs.filter(p => st.tab === "active" ? p.office !== DONE : p.office === DONE);
+  page(sec, "Purchase requests", isJC ? "Add a PR here. Sir Zeus uploads the pages and updates where it is." : "Open a PR to add its pages and update where it is.",
+    `${isJC ? '<div style="margin:-8px 0 16px"><button type="button" class="btn" id="prNew">+ New PR</button></div>' : ""}
+    <div id="prFormBox"></div>
+    <div class="chips"><button type="button" class="chip${st.tab === "active" ? " on" : ""}" data-tab="active">In progress<b>${prs.filter(p => p.office !== DONE).length}</b></button>
+      <button type="button" class="chip${st.tab === "done" ? " on" : ""}" data-tab="done">Completed<b>${prs.filter(p => p.office === DONE).length}</b></button></div>
+    <div class="card">${list.length ? `<div class="tablewrap"><table><thead><tr><th>Purchase request</th><th>PR no.</th><th>Where it is now</th><th>Last updated</th></tr></thead><tbody>` +
+      list.map(p => `<tr class="click" data-pr="${esc(p.id)}"><td>${esc(p.title)}</td><td>${esc(p.prNo) || "—"}</td><td><span class="sb" data-s="pr">${esc(p.office)}</span></td><td>${fmtWhen(p.updatedAt)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">Nothing here yet.</p>'}</div>`);
+  const box = sec.querySelector("#prFormBox"), nb = sec.querySelector("#prNew");
+  const openForm = () => {
+    st.form = true;
+    box.innerHTML = `<div class="card"><h3>New purchase request</h3><form id="prForm" autocomplete="off"><div class="formrow">
+      <label>What is it for?<input name="title" maxlength="150" placeholder="e.g. Office Supplies" required></label><label>PR number (optional)<input name="prNo" maxlength="60"></label></div>
+      <div class="tp-actions" style="justify-content:flex-start"><button class="btn" type="submit">Create PR</button><button type="button" class="btn alt" id="prCancel">Cancel</button></div><p class="note" id="prMsg" role="status"></p></form></div>`;
+    const f = box.querySelector("#prForm"), msg = box.querySelector("#prMsg");
+    f.title.focus();
+    box.querySelector("#prCancel").onclick = () => { st.form = false; box.innerHTML = ""; };
+    f.onsubmit = async e => {
+      e.preventDefault(); const t = f.title.value.trim(); if (!t) { msg.textContent = "Please say what the PR is for."; return; }
+      f.querySelector("button[type=submit]").disabled = true;
+      try { st.open = await createPR({ title: t, prNo: f.prNo.value.trim() }, user); st.form = false; st.tab = "active"; again(); }
+      catch (err) { msg.textContent = errText(err); f.querySelector("button[type=submit]").disabled = false; }
+    };
+  };
+  if (nb) nb.onclick = openForm;
+  if (st.form) openForm();
+  sec.onclick = e => {
+    const t = e.target.closest("[data-tab]"); if (t) { st.tab = t.dataset.tab; return again(); }
+    const r = e.target.closest("[data-pr]"); if (r) { st.open = r.dataset.pr; again(); window.scrollTo(0, 0); }
+  };
+}
+
+function detail(sec, ctx, pr, again) {
+  const { user } = ctx, can = canUpdatePR(user), isJC = user.role === "menro";
+  const visited = new Set((pr.history || []).flatMap(h => [h.from, h.to]).filter(Boolean)); visited.add(pr.office);
+  const hist = [...(pr.history || [])].reverse().map(h => `<li><b>${esc(h.type)}</b>${h.from || h.to ? ` <span>${esc(h.from)} &rarr; ${esc(h.to)}</span>` : ""}${h.note ? `<p>${esc(h.note)}</p>` : ""}<small>${fmtWhen(h.at)} - ${esc(h.by)}</small></li>`).join("");
+  sec.innerHTML = `<div class="tk-head"><div><h2>${esc(pr.title)}</h2><p class="tk-sub">${pr.prNo ? "PR no. " + esc(pr.prNo) + " &middot; " : ""}Created by ${esc(pr.createdBy)}, ${fmtWhen(pr.createdAt)}</p></div><button type="button" class="btn alt" id="pBack">&larr; Back</button></div>
+    <div class="card"><h3>Where it is now: ${esc(pr.office)}</h3>
+      <div class="trk">${OFFICES.map(o => `<span class="${o === pr.office ? "c" : visited.has(o) ? "v" : ""}">${esc(o)}</span>`).join("")}</div>
+      ${can ? `<div class="dctl"><label>Move to<select id="prOffice">${OFFICES.map(o => `<option${o === pr.office ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>
+        <label style="flex:1;min-width:220px">Note (optional)<input id="prNote" maxlength="300" placeholder="e.g. Received by the Budget Office"></label>
+        <button type="button" class="btn" id="prUpdate">Update</button></div>` : ""}
+      <p class="note" id="prMsg" role="status"></p></div>
+    <div class="card"><h3>Pages of the PR</h3><div id="prBox" class="gal"><p class="empty">Loading pages...</p></div>
+      ${can ? `<div class="dctl"><label>Add pages (up to ${MAX_PR_PHOTOS})<input type="file" id="prFile" accept="image/*" multiple></label><button type="button" class="btn alt" id="prCam">Take a photo</button></div>` : ""}
+      <p class="note" id="prImsg" role="status"></p></div>
+    <div class="card"><h3>History</h3><ul class="hist">${hist}</ul>${isJC ? '<div style="margin-top:14px"><button type="button" class="btn alt lw-danger" id="prDel">Delete this PR</button></div>' : ""}</div>`;
+  const q = s => sec.querySelector(s), msg = q("#prMsg"), imsg = q("#prImsg"), box = q("#prBox");
+  q("#pBack").onclick = () => { st.open = null; again(); };
+  if (q("#prUpdate")) q("#prUpdate").onclick = async () => {
+    const to = q("#prOffice").value, note = q("#prNote").value.trim();
+    if (to === pr.office && !note) { msg.textContent = "Choose another office, or type a note."; return; }
+    q("#prUpdate").disabled = true;
+    try { await updatePR(pr, to, note, user); } catch (err) { msg.textContent = errText(err); q("#prUpdate").disabled = false; }
+  };
+  if (q("#prDel")) q("#prDel").onclick = async () => {
+    if (!confirm("Delete this PR and its pages? This cannot be undone.")) return;
+    try { await deletePR(pr, user); st.open = null; again(); } catch (err) { msg.textContent = errText(err); }
+  };
+  const show = list => {
+    if (!box.isConnected) return;
+    box.innerHTML = list.length ? list.map(p => `<figure class="gi"><img class="dimg" src="${p.data}" alt="Page ${p.n}" title="Click to enlarge"><small>Page ${p.n}</small>${isJC ? `<button type="button" class="tk-act" data-del="${p.n}">Remove</button>` : ""}</figure>`).join("") + `<p class="note" style="width:100%">${list.length} of ${MAX_PR_PHOTOS} pages</p>` : '<p class="empty">No pages uploaded yet.</p>';
+  };
+  if (prImgCache.has(pr.id)) show(prImgCache.get(pr.id));
+  else getPrPhotos(pr.id).then(l => { prImgCache.set(pr.id, l); show(l); }).catch(() => { if (box.isConnected) box.innerHTML = '<p class="empty">Could not load the pages.</p>'; });
+  box.onclick = async e => {
+    const img = e.target.closest("img");
+    if (img) { const lb = document.createElement("div"); lb.className = "lbox"; lb.innerHTML = `<img src="${img.src}" alt="">`; lb.onclick = () => lb.remove(); document.body.appendChild(lb); return; }
+    const d = e.target.closest("[data-del]");
+    if (d && confirm("Remove this page?")) { try { await deletePrPhoto(pr.id, +d.dataset.del, user); show(prImgCache.get(pr.id) || []); } catch (err) { imsg.textContent = errText(err); } }
+  };
+  async function addAll(files) {
+    imsg.textContent = "Saving...";
+    try {
+      if (!prImgCache.has(pr.id)) prImgCache.set(pr.id, await getPrPhotos(pr.id));
+      for (const f of files) {
+        if ((prImgCache.get(pr.id) || []).length >= MAX_PR_PHOTOS) { imsg.textContent = "A PR can have up to " + MAX_PR_PHOTOS + " pages."; break; }
+        await addPrPhoto(pr.id, await compressImage(f), user);
+      }
+      show(prImgCache.get(pr.id) || []); if (imsg.textContent === "Saving...") imsg.textContent = "Saved.";
+    } catch (err) { imsg.textContent = errText(err); }
+  }
+  if (q("#prFile")) q("#prFile").onchange = e => { const l = [...e.target.files]; e.target.value = ""; if (l.length) addAll(l); };
+  if (q("#prCam")) q("#prCam").onclick = async () => { try { const b = await takePhoto(); if (b) addAll([b]); } catch (err) { imsg.textContent = errText(err); } };
+}
+
+// Do not redraw while someone is typing a note or filling the new-PR form.
+export const prPage = { id: "pr", label: "Purchase requests", render, hold: () => st.form || (document.activeElement && document.activeElement.id === "prNote") };

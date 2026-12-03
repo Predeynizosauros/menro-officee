@@ -1,0 +1,65 @@
+// core/pr.js - Purchase Requests (PR): the list of offices, the records, and up to 5 photos per PR.
+import { db } from "./firebase.js";
+import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+// The offices a PR passes through, in order. Edit this one list to rename or reorder them.
+export const START = "MENRO", DONE = "Completed";
+export const OFFICES = [START, "OMPDC", "Municipal Accountant", "Budget Office", "Treasury Office", "Admin Office", "Mayor's Office", DONE];
+export const MAX_PR_PHOTOS = 5;
+export const prImgCache = new Map();               // prId -> [{n, data}]
+
+const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
+const hist = p => (Array.isArray(p.history) ? p.history : []);
+export const canUpdatePR = u => u.role === "menro" || u.role === "pr";
+
+export function watchPRs(ok, fail) {
+  return onSnapshot(collection(db, "purchaseRequests"), s => {
+    const l = s.docs.map(d => ({ ...d.data(), id: d.id }));
+    l.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    ok(l);
+  }, fail || console.error);
+}
+export async function createPR({ title, prNo }, user) {
+  if (user.role !== "menro") throw refuse();
+  const now = new Date().toISOString(), id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+  await setDoc(doc(db, "purchaseRequests", id), { title, prNo: prNo || "", office: START, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now,
+    history: [{ at: now, by: user.name, type: "Created", from: "", to: START, note: "" }] });
+  return id;
+}
+// Moves the PR to another office, or just adds a note when the office stays the same.
+export async function updatePR(pr, to, note, user) {
+  if (!canUpdatePR(user)) throw refuse();
+  if (!OFFICES.includes(to)) throw new Error("Unknown office.");
+  const now = new Date().toISOString(), moved = to !== pr.office;
+  await updateDoc(doc(db, "purchaseRequests", pr.id), {
+    office: to, updatedBy: user.name, updatedAt: now,
+    history: [...hist(pr), { at: now, by: user.name, type: !moved ? "Note" : to === DONE ? "Completed" : "Moved", from: moved ? pr.office : "", to: moved ? to : "", note: note || "" }]
+  });
+}
+export async function deletePR(pr, user) {
+  if (user.role !== "menro") throw refuse();
+  for (let n = 1; n <= MAX_PR_PHOTOS; n++) await deleteDoc(doc(db, "prPhotos", pr.id + "_" + n));
+  await deleteDoc(doc(db, "purchaseRequests", pr.id));
+}
+
+// ---- photos (each one shrunk first, see core/images.js) ----
+export async function getPrPhotos(prId) {
+  const got = await Promise.all(Array.from({ length: MAX_PR_PHOTOS }, (_, i) => i + 1).map(async n => {
+    const s = await getDoc(doc(db, "prPhotos", prId + "_" + n));
+    return s.exists() ? { n, data: s.data().data } : null;
+  }));
+  return got.filter(Boolean);
+}
+export async function addPrPhoto(prId, dataUrl, user) {
+  if (!canUpdatePR(user)) throw refuse();
+  const list = prImgCache.get(prId) || [];
+  const n = [1, 2, 3, 4, 5].find(x => !list.some(p => p.n === x));
+  if (!n) throw new Error("A PR can have up to " + MAX_PR_PHOTOS + " pages.");
+  await setDoc(doc(db, "prPhotos", prId + "_" + n), { prId, n, data: dataUrl, createdBy: user.name, createdAt: new Date().toISOString() });
+  prImgCache.set(prId, [...list, { n, data: dataUrl }].sort((a, b) => a.n - b.n));
+}
+export async function deletePrPhoto(prId, n, user) {
+  if (user.role !== "menro") throw refuse();
+  await deleteDoc(doc(db, "prPhotos", prId + "_" + n));
+  prImgCache.set(prId, (prImgCache.get(prId) || []).filter(p => p.n !== n));
+}

@@ -93,3 +93,10 @@ body.tv-only .side, body.tv-only main{display:none}
 @media print{
   #letter .pfoot{position:fixed;left:0;right:0;bottom:0;margin:0}
 }
+/* purchase requests: where-it-is tracker */
+.trk{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 4px}
+.trk span{padding:5px 11px;border:1px solid var(--line);border-radius:999px;color:var(--muted);font-size:12px}
+.trk span.v{border-color:#bcd3c4;background:var(--pine-tint);color:var(--pine)}
+.trk span.c{border-color:var(--pine);background:var(--pine);color:#fff;font-weight:650}
+.sb[data-s="pr"]{background:var(--blue-tint);border-color:#d0e1ed;color:#315e78}
+.gi small{color:var(--muted);font-size:11px}

@@ -3,6 +3,7 @@ import { inspectionPage } from "../extras/inspection.js";
 import { outgoingPage } from "../extras/outgoing.js";
 import { reportPage } from "../extras/report.js";
 import { tvPage } from "../extras/tv.js";
+import { prPage } from "../extras/pr.js";
 import { documentsPage } from "../extras/documents.js";
 import { schedulePage } from "../extras/schedule.js";
 import { page, lettersTable } from "../core/ui.js";
@@ -37,4 +38,4 @@ export const pages = [
       page(sec, "Archive", "Letters you authorized for the archive.", `<div class="card">${lettersTable(letters.filter(l => l.status === "Archive"))}</div>`) }
 ];
 pages.push(schedulePage);
-pages.push(documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
+pages.push(prPage, documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
