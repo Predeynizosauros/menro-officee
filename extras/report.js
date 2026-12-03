@@ -37,7 +37,7 @@ function pagesHtml() {
   let out = pageHtml(`<h1 class="rt">Activity Report</h1><div class="rbody"><p>A total of <b>${cnt ? esc(cnt) : blankSp} ${d.species ? esc(d.species) : ""}${d.scientific ? ` (<i>${esc(d.scientific)}</i>)` : ""}</b> were successfully released at ${b(d.location)} on ${b(date)} through the joint efforts of the ${who}.</p>${paras}</div>
     <div class="rsig"><div class="rn">NOTED BY:</div><b>FOR. JOHN CARLO D. MANALO</b><i>MENRO I</i></div>`);
   for (let i = 0; i < cur.photos.length; i += 4) {
-    const cells = [0, 1, 2, 3].map(k => { const p = cur.photos[i + k]; return p ? `<figure><img src="${p.data}" alt=""><figcaption>${esc(p.caption || "")}</figcaption></figure>` : '<figure class="empty"></figure>'; }).join("");
+    const cells = [0, 1, 2, 3].map(k => { const p = cur.photos[i + k]; return p ? `<figure><div class="rph"><img src="${p.data}" alt="" style="width:${p.size || 100}%;height:${p.size || 100}%;object-fit:${p.fit === "contain" ? "contain;border:0" : "cover"}"></div><figcaption>${esc(p.caption || "")}</figcaption></figure>` : '<figure class="empty"></figure>'; }).join("");
     out += pageHtml(`<h2 class="rt2">Photo Documentation</h2><div class="rgrid">${cells}</div>`);
   }
   return out;
@@ -66,6 +66,7 @@ function render(sec, { user, letters, go }) {
     <h3>Photo documentation</h3>
     <p class="note" style="margin:0 0 8px">4 photos per page. A new page is added after every 4 photos (up to ${MAX_PHOTOS}).</p>
     <label class="fl1">Add photos<input type="file" id="rFile" accept="image/*" multiple></label>
+    <label class="fl1">Size of all photos <span id="rAllN">100%</span><input type="range" id="rAll" min="40" max="100" step="5" value="100"></label>
     <div style="margin:-6px 0 10px"><button type="button" class="btn alt" id="rCam">Take a photo with the camera</button></div>
     <div id="rThumbs" class="gal"></div>
     <p class="note">Signed by: JOHN CARLO D. MANALO, MENRO I (fixed on every report)</p>
@@ -85,14 +86,14 @@ function render(sec, { user, letters, go }) {
     q("#rChips").innerHTML = SUGGEST.filter(x => !d.partners.includes(x)).map(x => `<button type="button" class="tk-act" data-chip="${esc(x)}">+ ${esc(x)}</button>`).join("");
   };
   const drawThumbs = () => {
-    q("#rThumbs").innerHTML = cur.photos.map((p, i) => `<figure class="gi"><img class="prev" src="${p.data}" alt=""><input data-cap="${i}" placeholder="Caption (optional)" value="${esc(p.caption || "")}" style="max-width:200px"><button type="button" class="tk-act" data-trm="${i}">Remove</button></figure>`).join("");
+    q("#rThumbs").innerHTML = cur.photos.map((p, i) => `<figure class="gi"><img class="prev" src="${p.data}" alt=""><input data-cap="${i}" placeholder="Caption (optional)" value="${esc(p.caption || "")}" style="max-width:200px"><label style="flex-direction:row;align-items:center;gap:6px">Size <input type="range" data-size="${i}" min="40" max="100" step="5" value="${p.size || 100}" style="width:110px"><span>${p.size || 100}%</span></label><select data-fit="${i}" style="max-width:200px"><option value="cover"${p.fit === "contain" ? "" : " selected"}>Fill the box (crops edges)</option><option value="contain"${p.fit === "contain" ? " selected" : ""}>Show the whole photo</option></select><button type="button" class="tk-act" data-trm="${i}">Remove</button></figure>`).join("");
     q("#rCam").textContent = cur.photos.length ? "Take another photo" : "Take a photo with the camera";
   };
   drawPartners(); drawThumbs(); preview();
   if (!cur.loaded) {                                           // a saved report: bring its photos back, in their saved order
     const mine = cur;
     loadPhotos(mine.id).then(list => {
-      mine.photos = (mine.data.photos || []).map(m => { const f = list.find(x => x.key === m.key); return f ? { key: m.key, data: f.data, caption: m.caption || "", saved: true } : null; }).filter(Boolean);
+      mine.photos = (mine.data.photos || []).map(m => { const f = list.find(x => x.key === m.key); return f ? { key: m.key, data: f.data, caption: m.caption || "", size: m.size || 100, fit: m.fit || "cover", saved: true } : null; }).filter(Boolean);
       mine.loaded = true;
       if (cur === mine && sec.isConnected) { drawThumbs(); preview(); }
     }).catch(err => { msg.textContent = "Could not load the photos (" + errText(err) + ")."; });
@@ -103,6 +104,9 @@ function render(sec, { user, letters, go }) {
     if (t.dataset.k) d[t.dataset.k] = t.value;
     else if (t.dataset.pi !== undefined) d.partners[+t.dataset.pi] = t.value;
     else if (t.dataset.cap !== undefined) cur.photos[+t.dataset.cap].caption = t.value;
+    else if (t.dataset.size !== undefined) { cur.photos[+t.dataset.size].size = +t.value; t.nextElementSibling.textContent = t.value + "%"; }
+    else if (t.dataset.fit !== undefined) cur.photos[+t.dataset.fit].fit = t.value;
+    else if (t.id === "rAll") { cur.photos.forEach(p => { p.size = +t.value; }); q("#rAllN").textContent = t.value + "%"; drawThumbs(); }
     else if ("link" in t.dataset) { cur.letterId = t.value; return; }
     else return;
     preview();
@@ -120,7 +124,7 @@ function render(sec, { user, letters, go }) {
     msg.textContent = "";
     for (const f of list) {
       if (cur.photos.length >= MAX_PHOTOS) { msg.textContent = "Up to " + MAX_PHOTOS + " photos per report."; break; }
-      try { cur.photos.push({ key: Math.random().toString(36).slice(2, 8), data: await compressImage(f), caption: "", saved: false }); }
+      try { cur.photos.push({ key: Math.random().toString(36).slice(2, 8), data: await compressImage(f), caption: "", size: 100, fit: "cover", saved: false }); }
       catch (err) { msg.textContent = errText(err); }
     }
     drawThumbs(); preview();
@@ -131,7 +135,7 @@ function render(sec, { user, letters, go }) {
   async function save() {
     msg.textContent = "Saving...";
     try {
-      d.photos = cur.photos.map(p => ({ key: p.key, caption: p.caption || "" }));
+      d.photos = cur.photos.map(p => ({ key: p.key, caption: p.caption || "", size: p.size || 100, fit: p.fit || "cover" }));
       const id = await saveDocument({ id: cur.id, kind: "report", letterId: cur.letterId, title: "Activity report - " + (d.location || "untitled"), data: d }, user);
       cur.id = id;
       for (const p of cur.photos) if (!p.saved) { await savePhoto(id, p, user); p.saved = true; }
