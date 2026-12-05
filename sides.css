@@ -100,3 +100,18 @@ body.tv-only .side, body.tv-only main{display:none}
 .trk span.c{border-color:var(--pine);background:var(--pine);color:#fff;font-weight:650}
 .sb[data-s="pr"]{background:var(--blue-tint);border-color:#d0e1ed;color:#315e78}
 .gi small{color:var(--muted);font-size:11px}
+/* nest monitoring */
+.lcard[data-s="Incubating"]{--sc:#628aa5}
+.lcard[data-s="Hatching soon"]{--sc:#c99a46}
+.lcard[data-s="Due today"],.lcard[data-s="Overdue"]{--sc:var(--red)}
+.lcard[data-s="Hatched"]{--sc:#52876a}
+.lcard[data-s="Did not hatch"]{--sc:#929c95}
+.sb[data-s="Incubating"]{background:var(--blue-tint);border-color:#d0e1ed;color:#315e78}
+.sb[data-s="Hatching soon"]{background:var(--amber-tint);border-color:#ead7ac;color:#805a1c}
+.sb[data-s="Due today"],.sb[data-s="Overdue"]{background:var(--red-tint);border-color:#f0d8d3;color:var(--red)}
+.sb[data-s="Hatched"]{background:var(--pine-tint);border-color:#d5e4d8;color:#315c40}
+.sb[data-s="Did not hatch"]{background:#f0f2ef;border-color:#dfe3df;color:#566159}
+.track i.hot{background:#c99a46}
+.track i.red{background:var(--red)}
+.nl{margin-top:2px;color:#46534a;font-size:12px}
+.big{margin:10px 0 8px;font-size:26px;font-weight:650;letter-spacing:-.5px}

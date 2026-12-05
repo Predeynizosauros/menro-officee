@@ -4,6 +4,7 @@ import { inspectionPage, startNew } from "../extras/inspection.js";
 import { outgoingPage } from "../extras/outgoing.js";
 import { reportPage } from "../extras/report.js";
 import { documentsPage } from "../extras/documents.js";
+import { nestPage } from "../extras/nests.js";
 
 export const pages = [
   { id: "ready", label: "Ready for documents", render: (sec, { letters, documents, user, go }) => {
@@ -22,6 +23,7 @@ export const pages = [
   outgoingPage,
   reportPage,
   documentsPage,
+  nestPage,
   { id: "archive", label: "Archive", render: (sec, { letters }) =>
       page(sec, "Archive", "Archived letters (read-only).", `<div class="card">${lettersTable(letters.filter(l => l.status === "Archive"))}</div>`) }
 ];
