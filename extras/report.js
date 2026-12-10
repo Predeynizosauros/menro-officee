@@ -13,7 +13,7 @@ let cur = null;
 
 const blank = () => ({ id: null, letterId: "", loaded: true, photos: [], removed: [],
   data: { count: "", species: "Olive Ridley sea turtles", scientific: "Lepidochelys olivacea", location: "", date: "", partners: [], body2: BODY2, photos: [] } });
-export const startReport = letter => { cur = blank(); if (letter) cur.letterId = letter.id; };
+export const startReport = (letter, prefill) => { cur = blank(); if (letter) cur.letterId = letter.id; if (prefill) Object.assign(cur.data, prefill); };
 export const openReport = d => {
   cur = { id: d.id, letterId: d.letterId || "", loaded: false, photos: [], removed: [], data: JSON.parse(JSON.stringify(d.data || {})) };
   cur.data.partners = cur.data.partners || []; cur.data.photos = cur.data.photos || [];

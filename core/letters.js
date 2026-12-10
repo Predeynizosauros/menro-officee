@@ -12,9 +12,10 @@ export const canSetStatus = (role, from, to) =>
   role === "menro" ? STATUSES.includes(to) : (ALLOWED[role] || []).includes(to) && from !== "Archive";
 
 // Live list of all letters, newest first. Returns a function that stops listening.
+// Letters that were deleted (soft delete) are left out, so they disappear from every page.
 export function watchLetters(ok, fail) {
   return onSnapshot(collection(db, "letters"), snap => {
-    const list = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+    const list = snap.docs.map(d => ({ ...d.data(), id: d.id })).filter(l => !l.deleted);
     list.sort((a, b) => String(b.receivedAt || b.received || "").localeCompare(String(a.receivedAt || a.received || "")));
     ok(list);
   }, fail || console.error);
@@ -50,7 +51,7 @@ export async function importOld(by) {
 export const TYPES = ["Inspection", "Permit", "Complaint", "Request", "Notice of Meeting", "Other"];
 
 // Who may do what (the Firestore rules enforce the same on the server).
-const CAN = { assign: ["menro"], forward: ["approval"], ret: ["menro"] };
+const CAN = { assign: ["menro"], forward: ["approval"], ret: ["menro"], del: ["menro"] };
 export const permit = (action, role) => (CAN[action] || []).includes(role);
 const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
 
@@ -99,4 +100,11 @@ export async function forward(l, user) {
 export async function returnToJean(l, user) {
   if (!permit("ret", user.role)) throw refuse();
   return patch(l, {}, { type: "Returned for processing", to: "Approval" }, user);
+}
+
+// Soft delete: the letter is only marked as deleted, so it disappears from every list
+// but stays in the database (with a history line) and can be brought back later.
+export async function deleteLetter(l, user) {
+  if (!permit("del", user.role)) throw refuse();
+  return patch(l, { deleted: true, deletedBy: user.name, deletedAt: new Date().toISOString() }, { type: "Deleted" }, user);
 }

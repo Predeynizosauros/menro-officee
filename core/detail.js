@@ -2,7 +2,7 @@
 import { esc, badge, fmtWhen } from "./ui.js";
 import { takePhoto } from "./camera.js";
 import { imageCache, MAX_PHOTOS, compressImage, getLetterImages, addLetterImage, deleteLetterImage, errText } from "./images.js";
-import { STATUSES, PEOPLE, canSetStatus, permit, isForwarded, setStatus, assign, forward, returnToJean } from "./letters.js";
+import { STATUSES, PEOPLE, canSetStatus, permit, isForwarded, setStatus, assign, forward, returnToJean, deleteLetter } from "./letters.js";
 
 export function renderDetail(sec, l, user, close) {
   const fwd = isForwarded(l), archived = l.status === "Archive";
@@ -20,6 +20,7 @@ export function renderDetail(sec, l, user, close) {
   if (permit("forward", user.role) && !fwd && !archived) ctl.push(`<button type="button" class="btn" id="dFwd">Forward to MENRO</button>`);
   if (permit("ret", user.role) && fwd && !archived) ctl.push(`<button type="button" class="btn alt" id="dRet">Return to Approval</button>`);
   if (user.role === "menro" && l.status === "Done") ctl.push(`<button type="button" class="btn" id="dArc">Authorize Archive</button>`);
+  if (permit("del", user.role)) ctl.push(`<button type="button" class="btn alt lw-danger" id="dDel">Delete letter</button>`);
 
   const hist = [...(l.history || [])].reverse().map(h =>
     `<li><b>${esc(h.type || "Update")}</b>${h.from || h.to ? ` <span>${esc(h.from)} &rarr; ${esc(h.to)}</span>` : ""}${h.note ? `<p>${esc(h.note)}</p>` : ""}<small>${fmtWhen(h.at)} - ${esc(h.by)}</small></li>`).join("")
@@ -56,6 +57,7 @@ export function renderDetail(sec, l, user, close) {
   on("#dFwd", "click", () => confirm("Forward this letter to MENRO for final review?") && run(() => forward(l, user)));
   on("#dRet", "click", () => run(() => returnToJean(l, user)));
   on("#dArc", "click", () => confirm("Authorize this letter for the Archive? It moves to the Archive page.") && run(() => setStatus(l, "Archive", user)));
+  on("#dDel", "click", () => confirm("Delete this letter?\n\n\"" + (l.subject || "(no subject)") + "\"\n\nIt will disappear from every list. It is only hidden, not erased, so it can be brought back later.") && run(async () => { await deleteLetter(l, user); close(); }));
 
   // ---- the photos ----
   const box = sec.querySelector("#dImgBox"), imsg = sec.querySelector("#dImgMsg"), key = String(l.id);

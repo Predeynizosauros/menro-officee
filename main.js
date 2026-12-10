@@ -7,6 +7,11 @@ import { watchEvents } from "./core/events.js";
 import { watchDocuments } from "./core/documents.js";
 import { watchPRs } from "./core/pr.js";
 import { watchNests } from "./core/nests.js";
+import { watchWorkers } from "./core/attendance.js";
+import { watchPayrolls, watchBudgets, watchAmounts } from "./core/payroll.js";
+import { watchFeedbackFrom } from "./core/feedback.js";
+import * as attendance from "./sides/attendance.js";
+import * as payroll from "./sides/payroll.js";
 import * as pr from "./sides/pr.js";
 import * as receiving from "./sides/receiving.js";
 import * as approval from "./sides/approval.js";
@@ -15,11 +20,30 @@ import * as menro from "./sides/menro.js";
 import * as tv from "./sides/tv.js";
 import { tvUpdate, closeTV } from "./extras/tv.js";
 
-const SIDES = { receiving, approval, archiving, menro, tv, pr };
+const SIDES = { receiving, approval, archiving, menro, tv, pr, attendance, payroll };
+const NAV_GROUPS = {
+  receiving: [["Letters", ["new", "all"]], ["Client services", ["fb"]]],
+  approval: [["Letter review", ["new", "fwd"]], ["Office", ["sched"]]],
+  archiving: [["Document workflow", ["ready", "inspection", "outgoing", "report"]], ["Records", ["docs", "archive"]], ["Monitoring", ["nests"]]],
+  menro: [["Letters", ["dash", "final", "all", "archive"]], ["Office", ["sched", "pr", "nests", "sat", "payroll", "tv"]], ["Documents", ["docs", "inspection", "outgoing", "report"]], ["Staff", ["att", "workers", "summary"]]],
+  tv: [["Display", ["tv"]]],
+  pr: [["Purchasing", ["pr"]]],
+  attendance: [["Staff", ["att", "workers", "summary"]], ["Payroll", ["payroll"]]],
+  payroll: [["Payroll", ["payroll"]]]
+};
+// sections that start closed (by title). Roles not listed here start with everything open.
+const START_SHUT = { menro: ["Documents", "Staff"] };
 const nav = document.getElementById("nav"), main = document.getElementById("main"), who = document.getElementById("who"), box = document.getElementById("loginBox");
-let me = null, letters = [], events = [], documents = [], prs = [], nests = [], stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null;
+let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], budgets = [], amounts = [], payrollError = "", feedback = [], stopFb = null, stopWork = null, stopPayroll = null, stopBudget = null, stopAmount = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null, lastId = null;
 
+const pushTv = () => tvUpdate({ letters, events, prs, nests, feedback, payrolls });
 const go = id => { page = SIDES[me.role].pages.find(p => p.id === id) || page; openId = null; draw(); window.scrollTo(0, 0); };
+const navMarkup = (role, pages) => NAV_GROUPS[role].map(([title, ids]) => {
+  const items = ids.map(id => pages.find(p => p.id === id)).filter(Boolean);
+  if (!items.length) return "";
+  const shut = (START_SHUT[role] || []).includes(title);
+  return `<div class="nav-group${shut ? " shut" : ""}"><button type="button" class="nav-label nav-toggle" aria-expanded="${!shut}">${esc(title)}</button>${items.map(p => `<button type="button" data-id="${esc(p.id)}"><span class="tx">${esc(p.label)}</span></button>`).join("")}</div>`;
+}).join("");
 
 function draw(fromData) {
   if (!me || !page) return;
@@ -30,8 +54,22 @@ function draw(fromData) {
   main.appendChild(sec);
   const l = openId != null ? letters.find(x => x.id === openId) : null;
   if (l) renderDetail(sec, l, me, () => { openId = null; draw(); });
-  else { openId = null; page.render(sec, { user: me, letters, events, documents, prs, nests, go }); }
+  else {
+    openId = null;
+    const context = { user: me, letters, events, documents, prs, nests, workers, payrolls, budgets, amounts, payrollError, feedback, go };
+    context.onPayrollCreated = batch => { payrolls = [batch, ...payrolls.filter(item => item.id !== batch.id)]; context.payrolls = payrolls; };
+    page.render(sec, context);
+  }
   nav.querySelectorAll("button").forEach(b => b.classList.toggle("on", b.dataset.id === page.id));
+  // when we land on a different page, open the sidebar section it lives in
+  if (page.id !== lastId) {
+    lastId = page.id;
+    const g = nav.querySelector(`button[data-id="${page.id}"]`)?.closest(".nav-group");
+    if (g && g.classList.contains("shut")) {
+      g.classList.remove("shut");
+      g.querySelector(".nav-toggle")?.setAttribute("aria-expanded", "true");
+    }
+  }
 }
 
 onUser(u => {
@@ -40,24 +78,48 @@ onUser(u => {
   if (stopDoc) { stopDoc(); stopDoc = null; }
   if (stopPr) { stopPr(); stopPr = null; }
   if (stopNest) { stopNest(); stopNest = null; }
+  if (stopWork) { stopWork(); stopWork = null; }
+  if (stopPayroll) { stopPayroll(); stopPayroll = null; }
+  if (stopBudget) { stopBudget(); stopBudget = null; }
+  if (stopAmount) { stopAmount(); stopAmount = null; }
+  if (stopFb) { stopFb(); stopFb = null; }
   closeTV(); document.body.classList.toggle("tv-only", !!u && u.role === "tv");
   me = u; box.hidden = !!u;
-  if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; return; }
+  if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; payrolls = []; budgets = []; amounts = []; payrollError = ""; return; }
   const side = SIDES[u.role];
-  nav.innerHTML = side.pages.map(p => `<button type="button" data-id="${p.id}"><span class="tx">${esc(p.label)}</span></button>`).join("");
-  page = side.pages[0]; openId = null;
+  nav.innerHTML = navMarkup(u.role, side.pages);
+  page = side.pages[0]; openId = null; lastId = null;
   who.innerHTML = `<small>Logged in</small><span>${esc(u.name)} &middot; ${esc(u.label)}</span><button type="button" class="lo">Log out</button>`;
   who.querySelector(".lo").onclick = logout;
   draw();
-  stopEv = watchEvents(e => { events = e; tvUpdate({ letters, events, prs }); draw(true); }, err => console.error(err));
-  if (["menro", "pr", "tv"].includes(u.role)) stopPr = watchPRs(x => { prs = x; tvUpdate({ letters, events, prs }); draw(true); }, err => console.error(err));
-  if (["menro", "archiving"].includes(u.role)) stopNest = watchNests(x => { nests = x; draw(true); }, err => console.error(err));
+  stopEv = watchEvents(e => { events = e; pushTv(); draw(true); }, err => console.error(err));
+  if (["menro", "pr", "tv"].includes(u.role)) stopPr = watchPRs(x => { prs = x; pushTv(); draw(true); }, err => console.error(err));
+  if (["menro", "archiving", "tv"].includes(u.role)) stopNest = watchNests(x => { nests = x; pushTv(); draw(true); }, err => console.error(err));
+  if (["menro", "attendance"].includes(u.role)) stopWork = watchWorkers(x => { workers = x; draw(true); }, err => console.error(err));
+  // payroll batches (the TV can see where each one is, never the amounts)
+  if (["menro", "payroll", "attendance", "tv"].includes(u.role)) {
+    payrolls = []; payrollError = "";
+    stopPayroll = watchPayrolls(x => { payrolls = x; payrollError = ""; pushTv(); draw(true); }, err => { payrollError = err.code || err.message; console.error(err); draw(); });
+  }
+  // amounts and the yearly budget (Alan and Sir JC only)
+  if (["menro", "payroll", "attendance"].includes(u.role)) {
+    budgets = []; amounts = [];
+    stopAmount = watchAmounts(x => { amounts = x; draw(true); }, err => console.error(err));
+    stopBudget = watchBudgets(x => { budgets = x; draw(true); }, err => console.error(err));
+  }
+  if (["menro", "tv"].includes(u.role)) stopFb = watchFeedbackFrom(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }).slice(0, 7) + "-01", x => { feedback = x; pushTv(); }, err => console.error(err));
   stopDoc = watchDocuments(x => { documents = x; draw(true); }, err => console.error(err));
-  stop = watchLetters(l => { letters = l; tvUpdate({ letters, events, prs }); draw(true); },
+  stop = watchLetters(l => { letters = l; pushTv(); draw(true); },
     err => { main.innerHTML = `<section class="on"><p class="empty">Could not load the letters (${esc(err.code || err.message)}).</p></section>`; });
 });
 
 nav.onclick = e => {
+  const t = e.target.closest(".nav-toggle");
+  if (t) {                                                     // a section title: open or close that section
+    const shut = t.parentElement.classList.toggle("shut");
+    t.setAttribute("aria-expanded", String(!shut));
+    return;
+  }
   const b = e.target.closest("button");
   if (!b || !me) return;
   page = SIDES[me.role].pages.find(p => p.id === b.dataset.id);

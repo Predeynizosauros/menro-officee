@@ -1,0 +1,122 @@
+// core/payroll.js - payroll batches, their movement between offices, and one yearly office budget.
+import { db } from "./firebase.js";
+import { collection, onSnapshot, doc, runTransaction, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+
+export const PAYROLL_GROUPS = ["Landfill 1", "Landfill 2", "Streetsweeper", "Office", "Enforcer"];
+export const PAYROLL_CUTOFFS = [
+  { id: "first", label: "1-15" },
+  { id: "second", label: "16-30/31" }
+];
+export const PAYROLL_LOCATIONS = ["MENRO", "HR", "Mayor's Office", "Budget Office"];
+
+const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
+const canManagePayroll = user => user.role === "payroll";
+const validMonth = month => /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+const slug = group => group.toLowerCase().replace(/[^a-z0-9]+/g, "-");
+const batchId = ({ group, month, cutoff }) => slug(group) + "_" + month + "_" + cutoff;
+const budgetId = year => "office_" + year;
+const round2 = n => Math.round(n * 100) / 100;
+
+// turns what Alan typed into a clean number (peso, 2 decimals) or throws a readable error
+export function parseAmount(value) {
+  const n = Number(value);
+  if (value === "" || value === null || !Number.isFinite(n) || n < 0 || n > 100000000) throw new Error("Enter a valid amount.");
+  return round2(n);
+}
+
+// office budget, total used and remaining for one year, plus how much each group used
+// (amounts = the payrollAmounts documents, one per batch)
+export function budgetSummary(year, budgets, amounts) {
+  const found = budgets.find(b => b.year === year && !b.group);   // ignores old per-group budgets
+  const budget = found ? Number(found.amount) : null;
+  const inYear = amounts.filter(p => String(p.month).startsWith(year + "-"));
+  const sum = list => round2(list.reduce((total, p) => total + (Number(p.amount) || 0), 0));
+  const used = sum(inYear);
+  return {
+    budget, used,
+    remaining: budget === null ? null : round2(budget - used),
+    byGroup: PAYROLL_GROUPS.map(group => ({ group, used: sum(inYear.filter(p => p.group === group)) }))
+  };
+}
+
+export function watchPayrolls(ok, fail) {
+  return onSnapshot(collection(db, "payrollTracking"), snapshot => {
+    const batches = snapshot.docs.map(item => ({ ...item.data(), id: item.id }));
+    batches.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    ok(batches);
+  }, fail || console.error);
+}
+
+export function watchAmounts(ok, fail) {
+  return onSnapshot(collection(db, "payrollAmounts"), snapshot => {
+    ok(snapshot.docs.map(item => ({ ...item.data(), id: item.id })));
+  }, fail || console.error);
+}
+
+export function watchBudgets(ok, fail) {
+  return onSnapshot(collection(db, "payrollBudgets"), snapshot => {
+    ok(snapshot.docs.map(item => ({ ...item.data(), id: item.id })));
+  }, fail || console.error);
+}
+
+export async function setBudget({ year, amount }, user) {
+  if (!canManagePayroll(user)) throw refuse();
+  if (!Number.isInteger(year) || year < 2020 || year > 2100) throw new Error("Choose a valid year.");
+  await setDoc(doc(db, "payrollBudgets", budgetId(year)), {
+    year, amount: parseAmount(amount),
+    updatedBy: user.name, updatedAt: new Date().toISOString()
+  });
+}
+
+export async function createPayroll({ group, month, cutoff, amount }, user) {
+  if (!canManagePayroll(user)) throw refuse();
+  if (!PAYROLL_GROUPS.includes(group)) throw new Error("Choose a valid payroll group.");
+  if (!validMonth(month)) throw new Error("Choose a valid payroll month.");
+  if (!PAYROLL_CUTOFFS.some(item => item.id === cutoff)) throw new Error("Choose a valid payroll cutoff.");
+  const total = parseAmount(amount);
+
+  const now = new Date().toISOString();
+  const id = batchId({ group, month, cutoff });
+  const ref = doc(db, "payrollTracking", id);
+  const data = {
+    group, month, cutoff, location: PAYROLL_LOCATIONS[0],
+    createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now,
+    history: [{ at: now, by: user.name, from: "", to: PAYROLL_LOCATIONS[0] }]
+  };
+  await runTransaction(db, async transaction => {
+    const existing = await transaction.get(ref);
+    if (existing.exists()) throw new Error("This payroll batch already exists.");
+    transaction.set(ref, data);
+    transaction.set(doc(db, "payrollAmounts", id), { group, month, cutoff, amount: total, updatedBy: user.name, updatedAt: now });
+  });
+  return { id, ...data };
+}
+
+export async function updatePayrollAmount(batch, amount, user) {
+  if (!canManagePayroll(user)) throw refuse();
+  await setDoc(doc(db, "payrollAmounts", batch.id), {
+    group: batch.group, month: batch.month, cutoff: batch.cutoff, amount: parseAmount(amount),
+    updatedBy: user.name, updatedAt: new Date().toISOString()
+  });
+}
+
+export async function updatePayroll(batch, to, user) {
+  if (!canManagePayroll(user)) throw refuse();
+  if (!PAYROLL_LOCATIONS.includes(to)) throw new Error("Choose a valid payroll location.");
+
+  const ref = doc(db, "payrollTracking", batch.id);
+  await runTransaction(db, async transaction => {
+    const snapshot = await transaction.get(ref);
+    if (!snapshot.exists()) throw new Error("This payroll batch no longer exists.");
+    const current = snapshot.data();
+    if (!PAYROLL_LOCATIONS.includes(current.location)) throw new Error("This payroll batch has an invalid location.");
+    if (current.location === to) throw new Error("Choose a different location.");
+
+    const now = new Date().toISOString();
+    const history = Array.isArray(current.history) ? current.history : [];
+    transaction.update(ref, {
+      location: to, updatedBy: user.name, updatedAt: now,
+      history: [...history, { at: now, by: user.name, from: current.location, to }]
+    });
+  });
+}

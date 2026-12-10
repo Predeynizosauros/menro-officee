@@ -2,14 +2,15 @@
 import { esc } from "../core/ui.js";
 import { saveDocument, SIGNATORY } from "../core/documents.js";
 import { setStatus } from "../core/letters.js";
+import { newState, panelHtml, pagesHtml, metaOf, restore, persist, wire } from "./photos.js";
 
 const ROWS = [{ k: "ecc", t: "ECC", p: 1 }, { k: "cnc", t: "CNC", p: 1 }, { k: "isag", t: "ISAG", p: 1 }, { k: "pco", t: "PCO ACCREDITATION / PCO ID" }, { k: "brgy", t: "BRGY. PERMIT" }, { k: "biz", t: "BUSINESS PERMIT" }, { k: "prov", t: "PROVINCIAL LGU PERMIT" }, { k: "swm", t: "SOLID WASTE MANAGEMENT SYSTEM" }];
 const PAGES = { a4: "210mm 297mm", short: "215.9mm 279.4mm", long: "215.9mm 355.6mm" };
 let cur = null;                                            // the document being edited
 
-const blank = user => ({ id: null, letterId: "", data: { paper: "long", text: "m", prep: user.name, preptitle: "MENRO STAFF", c: {}, p: {} } });
+const blank = user => ({ id: null, letterId: "", ...newState(), data: { paper: "long", text: "m", prep: user.name, preptitle: "MENRO STAFF", c: {}, p: {} } });
 export const startNew = (user, letter) => { cur = blank(user); if (letter) { cur.letterId = letter.id; cur.data.estab = letter.from || ""; } };
-export const openDoc = d => { cur = { id: d.id, letterId: d.letterId || "", data: JSON.parse(JSON.stringify(d.data || {})) }; cur.data.c = cur.data.c || {}; cur.data.p = cur.data.p || {}; };
+export const openDoc = d => { cur = { id: d.id, letterId: d.letterId || "", photos: [], removed: [], loaded: false, data: JSON.parse(JSON.stringify(d.data || {})) }; cur.data.c = cur.data.c || {}; cur.data.p = cur.data.p || {}; };
 
 function render(sec, { user, letters, go }) {
   if (!cur) cur = blank(user);
@@ -35,6 +36,7 @@ function render(sec, { user, letters, go }) {
     <h3>Recommended actions</h3><label class="fl1">One action per line<textarea data-k="actions" rows="3">${v("actions")}</textarea></label>
     <h3>Signatures</h3>
     <div class="formrow">${inp("prep", "Prepared by")}${inp("preptitle", "Their title")}</div>
+    ${panelHtml()}
     <p class="note">Signed by: ${esc(SIGNATORY.name)}, ${esc(SIGNATORY.title)} (fixed on every document)</p>
     <div class="tp-actions" style="justify-content:flex-start;flex-wrap:wrap">
       <button type="button" class="btn" id="iSave">Save document</button>
@@ -43,19 +45,19 @@ function render(sec, { user, letters, go }) {
       <button type="button" class="btn alt" id="iNew">New blank form</button></div>
     <p class="note" id="iMsg" role="status"></p>
   </div>
-  <div class="paper form-paper" id="paper">
-    <div class="lh"><img src="assets/sariaya-seal.png" alt="" onerror="this.style.visibility='hidden'"><div class="lhc">Republic of the Philippines<br>Region IV-A (CALABARZON)<br>Province of Quezon<br><b>MUNICIPALITY OF SARIAYA</b></div><img src="assets/menro-seal.png" alt="" onerror="this.style.visibility='hidden'"></div>
-    <div class="office">MUNICIPAL ENVIRONMENT AND NATURAL RESOURCES OFFICE</div><div class="ftitle">INSPECTION / EVALUATION FORM</div>
+  <div id="iRight"><div class="paper form-paper" id="paper">
+    <img class="letterhead" src="assets/report-header.png" alt="Municipal Environment and Natural Resources Office">
+    <div class="ftitle">INSPECTION / EVALUATION FORM</div>
     <div class="flds"><div><span>Name of Establishment:</span><b id="o_estab"></b></div><div><span>MIE No.:</span><b id="o_mie"></b><i id="o_yr"></i></div>
       <div><span>Nature of Business:</span><b id="o_nature"></b></div><div><span>Business Permit No.:</span><b id="o_bpno"></b></div>
       <div><span>Address:</span><b id="o_addr"></b></div><div><span>Date Inspected:</span><b id="o_dinsp"></b></div>
       <div><span>Name of Owner/PCO:</span><b id="o_owner"></b></div><div><span>Contact Number:</span><b id="o_contact"></b></div></div>
     <p class="cl">MENRO Compliance Checklist: Put (&#10003;) inside the box.</p>
     <table class="chk-t"><thead><tr><th>YES</th><th>NO</th><th>PARTIAL</th><th>N/A</th><th>COMPLIANCE</th></tr></thead><tbody id="o_chk"></tbody></table>
-    <div class="box"><div class="rh">Environment Inspections/Findings:</div><div id="o_find"></div><div class="rh">Recommended Actions:</div><div id="o_act"></div></div>
+    <div class="box"><div class="rh">Environment Inspections/Findings:</div><div class="wa" id="o_find"></div><div class="rh">Recommended Actions:</div><div class="wa wa-act" id="o_act"></div></div>
     <div class="sigs"><div><span class="sg">PREPARED by: <b id="o_prep"></b></span><span id="o_preptitle"></span></div><div><span class="sg">FOR. <b id="o_sign"></b></span><span id="o_signtitle"></span></div></div>
-    <div class="pfoot">Municipal Hall, Mabini St., Poblacion 6, Sariaya, Quezon 4322<br>(042) 911-5891 &nbsp;&middot;&nbsp; menro.sariaya@gmail.com</div>
-  </div></div>`;
+    <div class="pfoot"><img class="footer-img" src="assets/report-footer.png" alt="MENRO contact information"></div>
+  </div><div id="iPhotoPages"></div></div></div>`;
 
   const q = s => sec.querySelector(s), msg = q("#iMsg");
   function paper() {
@@ -74,15 +76,27 @@ function render(sec, { user, letters, go }) {
     q("#o_find").innerHTML = rows("findings"); q("#o_act").innerHTML = rows("actions");
   }
   paper();
+  // photo pages: same letterhead and footer as the form, on the same paper size
+  const DIM = { a4: [210, 297], short: [215.9, 279.4], long: [215.9, 355.6] };
+  const ipage = inner => { const [w, h] = DIM[d.paper || "long"] || DIM.a4;
+    return `<div class="ipage t-${d.text || "m"}" style="--w:${w};--h:${h}"><img class="letterhead" src="assets/report-header.png" alt="Municipal Environment and Natural Resources Office">${inner}<div class="pfoot"><img class="footer-img" src="assets/report-footer.png" alt="MENRO contact information"></div></div>`; };
+  const photoPages = () => { q("#iPhotoPages").innerHTML = pagesHtml(cur.photos, ipage); };
+  const ph = wire(sec, cur, { msg, onChange: photoPages });
+  photoPages();
+  if (!cur.loaded) { const mine = cur; restore(mine).then(() => { if (cur === mine && sec.isConnected) { ph.draw(); photoPages(); } }).catch(err => { msg.textContent = "Could not load the photos (" + (err.code || err.message) + ")."; }); }
 
   sec.oninput = e => {
     const t = e.target;
     if (t.dataset.k) d[t.dataset.k] = t.value; else if (t.dataset.c) d.c[t.dataset.c] = t.value; else if (t.dataset.p) d.p[t.dataset.p] = t.value; else if ("link" in t.dataset) cur.letterId = t.value; else return;
-    paper();
+    paper(); if (t.dataset.k === "paper" || t.dataset.k === "text") photoPages();
   };
   async function save() {
     msg.textContent = "Saving...";
-    try { cur.id = await saveDocument({ id: cur.id, kind: "inspection", letterId: cur.letterId, title: (d.estab || "Untitled inspection letter").trim(), data: d }, user); msg.textContent = "Saved."; return true; }
+    try {
+      d.photos = metaOf(cur);
+      cur.id = await saveDocument({ id: cur.id, kind: "inspection", letterId: cur.letterId, title: (d.estab || "Untitled inspection letter").trim(), data: d }, user);
+      await persist(cur.id, cur, user); msg.textContent = "Saved."; return true;
+    }
     catch (err) { msg.textContent = err.code === "permission-denied" ? "Your account is not allowed to do that." : "Could not save (" + (err.code || err.message) + ")."; return false; }
   }
   q("#iSave").onclick = save;

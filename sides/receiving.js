@@ -1,4 +1,5 @@
 // sides/receiving.js - Jem: register incoming letters (with up to 5 photos), and look at all letters (read-only).
+import { feedbackPage } from "../extras/feedback.js";
 import { page, lettersTable } from "../core/ui.js";
 import { TYPES, registerLetter } from "../core/letters.js";
 import { compressImage, saveLetterImageAt, errText, MAX_PHOTOS } from "../core/images.js";
@@ -50,3 +51,4 @@ export const pages = [
   { id: "all", label: "All letters", render: (sec, { letters }) =>
       page(sec, "All letters", "Click a letter to see its details and history.", `<div class="card">${lettersTable(letters.filter(l => l.status !== "Archive"))}</div>`) }
 ];
+pages.push(feedbackPage);

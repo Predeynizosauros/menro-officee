@@ -1,24 +1,36 @@
-// extras/tv.js - the TV Display: read-only letter tracker, schedule, and a moving ticker.
-// It never shows remarks or letter contents: only subject, sender / office, status, time received, assigned person.
+// extras/tv.js - the TV Display: full-size screens that rotate (Letters, Schedule, Purchase Requests, Payroll, Nest Watch, Ratings).
+// Read-only. It never shows remarks, letter contents, photos, or payroll amounts.
 import { esc, fmtWhen, page } from "../core/ui.js";
 import { logout } from "../core/auth.js";
+import { nestInfo, fmtDay } from "../core/nests.js";
+import { summarize, starsHtml } from "../core/feedback.js";
+import { PAYROLL_CUTOFFS } from "../core/payroll.js";
 
-const TZ = "Asia/Manila", ORDER = ["For Review", "For Inspection", "Done", "Archive"];
+const TZ = "Asia/Manila", DWELL = 20, ORDER = ["For Review", "For Inspection", "Done", "Archive"];
+const SCREENS = [{ k: "letters", t: "Letters" }, { k: "sched", t: "Schedule" }, { k: "pr", t: "PR" }, { k: "payroll", t: "Payroll" }, { k: "nests", t: "Nests" }, { k: "rating", t: "Ratings" }];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const addDays = (s, n) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const nowMin = () => { const [h, m] = new Date().toLocaleTimeString("en-GB", { timeZone: TZ, hour12: false, hour: "2-digit", minute: "2-digit" }).split(":"); return +h * 60 + +m; };
 const mins = t => t ? +t.slice(0, 2) * 60 + +t.slice(3, 5) : null;
 const fmtT = t => { const [h, m] = t.split(":"); return (+h % 12 || 12) + ":" + m + (+h < 12 ? " AM" : " PM"); };
-const fmtDay = s => new Date(s + "T00:00:00Z").toLocaleDateString("en-PH", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+const fmtEvDay = s => new Date(s + "T00:00:00Z").toLocaleDateString("en-PH", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 const byTime = (a, b) => (a.date + (a.startTime || "")).localeCompare(b.date + (b.startTime || ""));
 const nowIn = v => { if (v.date !== today() || !v.startTime) return false; const s = mins(v.startTime), e = mins(v.endTime) ?? s + 60, n = nowMin(); return n >= s && n < e; };
+const stamp = x => String(x.updatedAt || x.receivedAt || x.received || "");
+const prevMonth = () => { const [y, m] = today().slice(0, 7).split("-").map(Number); return m === 1 ? (y - 1) + "-12" : y + "-" + String(m - 1).padStart(2, "0"); };
+const payLabel = p => {
+  const cut = PAYROLL_CUTOFFS.find(c => c.id === p.cutoff)?.label || p.cutoff;
+  const [y, m] = String(p.month).split("-").map(Number);
+  const month = new Date(Date.UTC(y, m - 1, 1)).toLocaleDateString("en-PH", { timeZone: "UTC", month: "long", year: "numeric" });
+  return p.group + " \u00b7 " + month + " \u00b7 " + cut;
+};
 
 let inst = null;
 export const tvUpdate = d => { if (inst) inst.update(d); };
 export function closeTV() { if (inst) { inst.destroy(); inst = null; } }
 
 // Slowly scrolls a box down, pauses, scrolls back up, pauses. Pauses while the mouse is over it.
-// It moves the same list up and down, so no letter is ever shown twice.
+// It moves the same list up and down, so no item is ever shown twice.
 function autoScroll(box) {
   let pos = 0, dir = 1, wait = 3000, last = 0, hover = false, raf = 0;
   box.onmouseenter = () => { hover = true; }; box.onmouseleave = () => { hover = false; };
@@ -26,7 +38,7 @@ function autoScroll(box) {
     raf = requestAnimationFrame(step);
     const dt = Math.min(100, ts - (last || ts)); last = ts;
     const max = box.scrollHeight - box.clientHeight;
-    if (max <= 2) { pos = 0; box.scrollTop = 0; return; }       // short list: no movement
+    if (max <= 2) { pos = 0; box.scrollTop = 0; return; }
     if (hover) { pos = box.scrollTop; return; }
     if (wait > 0) { wait -= dt; return; }
     pos = Math.min(max, Math.max(0, pos + dir * dt * (dir > 0 ? 0.03 : 0.08)));
@@ -39,88 +51,139 @@ function autoScroll(box) {
 
 export function openTV(first, { kiosk = false } = {}) {
   closeTV();
-  let data = { letters: first.letters || [], events: first.events || [], prs: first.prs || [] }, view = "all", level = 0, stopScroll = null, lastTicker = "";
+  let data = { letters: first.letters || [], events: first.events || [], prs: first.prs || [], nests: first.nests || [], feedback: first.feedback || [], payrolls: first.payrolls || [] };
+  let mode = "auto", level = 0, cur = null, elapsed = 0, dwell = DWELL, hover = false, stopScroll = null, lastTicker = "", secs = 0;
   const el = document.createElement("div");
-  el.className = "tv"; el.id = "tv";
-  el.innerHTML = `<header class="tv-top"><div><b>MUNICIPAL ENVIRONMENT AND NATURAL RESOURCES OFFICE</b><span>Sariaya, Quezon</span></div><div class="tv-clock"><b id="tvTime"></b><span id="tvDate"></span></div></header>
-    <div class="tv-body" id="tvBody"></div>
-    <div class="tv-ticker"><span class="tv-tlabel">LATEST LETTER UPDATES</span><div class="tv-tview"><div class="tv-track" id="tvTrack"></div></div></div>
-    <footer class="tv-foot"><div class="tv-views" role="group" aria-label="Display view"><button type="button" data-v="all" class="on">Combined</button><button type="button" data-v="letters">Letters</button><button type="button" data-v="sched">Schedule</button><button type="button" data-v="pr">PR</button><button type="button" id="tvLevel"></button></div>
-      <div class="tv-views"><button type="button" id="tvFull">Full screen</button>${kiosk ? '<button type="button" id="tvOut">Log out</button>' : '<button type="button" id="tvExit">Exit TV mode</button>'}</div></footer>`;
+  el.className = "tvx"; el.id = "tvx";
+  el.innerHTML = `<header class="tvx-top"><div class="tvx-id"><div class="tvx-logos"><img class="tvx-seal tvx-seal-sariaya" src="assets/sariaya-seal.png" alt="Sariaya seal" onerror="this.style.display='none'"><img class="tvx-seal tvx-seal-menro" src="assets/menro-seal.png" alt="MENRO seal" onerror="this.style.display='none'"></div><div class="tvx-title"><b>MUNICIPAL ENVIRONMENT AND NATURAL RESOURCES OFFICE</b><span>Sariaya, Quezon</span></div></div><div class="tvx-dots" id="tvDots"></div><div class="tvx-clock"><b id="tvTime"></b><span id="tvDate"></span></div></header>
+    <div class="tvx-prog"><i id="tvProg"></i></div>
+    <main class="tvx-main" id="tvMain"></main>
+    <div class="tvx-ticker"><span class="tvx-tlabel">LATEST UPDATES</span><div class="tvx-tview"><div class="tvx-track" id="tvTrack"></div></div></div>
+    <footer class="tvx-foot"><div class="tvx-btns" id="tvModes"><button type="button" data-m="auto">Auto</button>${SCREENS.map(s => `<button type="button" data-m="${s.k}">${s.t}</button>`).join("")}<button type="button" id="tvLevel"></button></div>
+      <div class="tvx-btns"><button type="button" id="tvFull">Full screen</button>${kiosk ? '<button type="button" id="tvOut">Log out</button>' : '<button type="button" id="tvExit">Exit TV mode</button>'}</div></footer>`;
   document.body.appendChild(el);
   const q = s => el.querySelector(s);
 
+  // ---- what each screen shows ----
   const keep = s => level >= 2 || (s !== "Archive" && (level >= 1 || s !== "Done"));
-  const LEVELS = ["Showing: active letters", "Showing: active + Done", "Showing: everything"];
-  const rows = () => data.letters.filter(l => keep(l.status)).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || String(b.receivedAt || b.received || "").localeCompare(String(a.receivedAt || a.received || "")));
-  const lrow = l => `<div class="tvl"><div class="tvl-main"><b>${esc(l.subject)}</b><span>${esc(l.from)}</span></div><div class="tvl-meta"><em class="tvl-st" data-s="${esc(l.status)}">${esc(l.status)}</em><span>${fmtWhen(l.receivedAt || l.received)}</span><span>Assigned: ${esc(l.holder || "Unassigned")}</span></div></div>`;
+  const LEVELS = ["Letters: active only", "Letters: + Done", "Letters: everything"];
+  const empty = t => `<p class="tvx-empty">${t}</p>`;
+  const activePR = () => data.prs.filter(p => p.office !== "Completed");
+  // payroll batches of this month and last month (older ones are finished business)
+  const recentPayrolls = () => data.payrolls.filter(p => String(p.month) >= prevMonth());
+  const monthFb = () => data.feedback.filter(x => String(x.date || "") >= today().slice(0, 7) + "-01");
+  const activeNests = () => data.nests.map(n => ({ n, i: nestInfo(n) })).filter(r => r.i.active).sort((a, b) => a.i.left - b.i.left);
+  const has = k => k === "letters" ? true : k === "sched" ? data.events.some(v => v.status !== "Cancelled" && v.date >= today()) : k === "pr" ? activePR().length > 0 : k === "payroll" ? recentPayrolls().length > 0 : k === "nests" ? activeNests().length > 0 : monthFb().length > 0;
+  const visible = () => SCREENS.filter(s => has(s.k));
 
-  function schedCol(title, type) {
-    const t = today(), tm = addDays(t, 1), mine = v => v.status !== "Cancelled" && (v.type === type || v.type === "shared");
-    const list = f => data.events.filter(v => mine(v) && f(v.date)).sort(byTime);
-    const item = (v, day) => { const now = nowIn(v); return `<div class="tv-item${now ? " now" : ""}"><time>${day ? fmtDay(v.date) + "<br>" : ""}${v.startTime ? fmtT(v.startTime) : "All day"}</time><div><b>${esc(v.title)}</b>${v.location ? `<span>${esc(v.location)}</span>` : ""}${v.type === "shared" ? "<span>Shared activity</span>" : ""}</div>${now ? "<em>Happening now</em>" : ""}</div>`; };
-    const a = list(d => d === t), b = list(d => d === tm), c = list(d => d > tm).slice(0, 5);
-    return `<h2>${title}</h2><h3>Today</h3>${a.map(v => item(v)).join("") || "<p>No activities today.</p>"}${b.length ? `<h3>Tomorrow</h3>${b.map(v => item(v)).join("")}` : ""}${c.length ? `<h3>Coming up</h3>${c.map(v => item(v, 1)).join("")}` : ""}`;
-  }
-
-  function build() {                                          // lays out the columns (only when the view changes)
-    if (stopScroll) { stopScroll(); stopScroll = null; }
-    const body = q("#tvBody"), L = '<div class="tv-col lc"><h2 id="tvCount">Letter Tracker</h2><div class="tv-scroll" id="tvScroll"><div id="tvList"></div></div></div>';
-    const S = '<div class="tv-col" id="tvHead"></div><div class="tv-col" id="tvDept"></div>';
-    const P = '<div class="tv-col lc"><h2 id="tvPrCount">Purchase Requests</h2><div class="tv-scroll" id="tvPrScroll"><div id="tvPrList"></div></div></div>';
-    body.style.gridTemplateColumns = view === "all" ? "1.5fr 1fr 1fr 1fr" : view === "letters" || view === "pr" ? "1fr" : "";
-    body.innerHTML = view === "all" ? L + P + S : view === "letters" ? L : view === "pr" ? P : S;
-    q("#tvLevel").textContent = LEVELS[level];
-    el.querySelectorAll("[data-v]").forEach(b => b.classList.toggle("on", b.dataset.v === view));
-    fill(); fillSched();
-    const s1 = q("#tvScroll") ? autoScroll(q("#tvScroll")) : null, s2 = q("#tvPrScroll") ? autoScroll(q("#tvPrScroll")) : null;
-    stopScroll = () => { if (s1) s1(); if (s2) s2(); };
-  }
-  function fill() {                                           // updates the letters and the ticker without touching the scroll position
-    const list = rows(), box = q("#tvList");
-    if (box) { box.innerHTML = list.map(lrow).join("") || "<p>No letters to show.</p>"; q("#tvCount").textContent = "Letter Tracker (" + list.length + ")"; }
-    const prList = data.prs.filter(x => x.office !== "Completed"), prBox = q("#tvPrList");
-    if (prBox) {
-      prBox.innerHTML = prList.map(x => `<div class="tvl"><div class="tvl-main"><b>${esc(x.title)}</b><span>${x.prNo ? "PR No. " + esc(x.prNo) : "Purchase request"}</span></div><div class="tvl-meta"><em class="tvl-st">${esc(x.office)}</em><span>Updated ${fmtWhen(x.updatedAt)}</span></div></div>`).join("") || "<p>No purchase requests in progress.</p>";
-      q("#tvPrCount").textContent = "Purchase Requests (" + prList.length + ")";
+  const BUILD = {
+    letters() {
+      const list = data.letters.filter(l => keep(l.status)).sort((a, b) => ORDER.indexOf(a.status) - ORDER.indexOf(b.status) || String(b.receivedAt || b.received || "").localeCompare(String(a.receivedAt || a.received || "")));
+      return { title: "Letters (" + list.length + ")", body: list.map(l => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(l.subject)}</b><span>${esc(l.from)}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="${esc(l.status)}">${esc(l.status)}</em><span>${fmtWhen(l.receivedAt || l.received)} &middot; Assigned: ${esc(l.holder || "Unassigned")}</span></div></div>`).join("") || empty("No letters to show.") };
+    },
+    sched() {
+      const t = today(), tm = addDays(t, 1);
+      const col = (title, type) => {
+        const mine = v => v.status !== "Cancelled" && (v.type === type || v.type === "shared"), list = f => data.events.filter(v => mine(v) && f(v.date)).sort(byTime);
+        const item = (v, day) => { const now = nowIn(v); return `<div class="tvx-ev${now ? " now" : ""}"><time>${day ? fmtEvDay(v.date) + "<br>" : ""}${v.startTime ? fmtT(v.startTime) : "All day"}</time><div><b>${esc(v.title)}</b>${v.location ? `<span>${esc(v.location)}</span>` : ""}${v.type === "shared" ? "<span>Shared activity</span>" : ""}</div>${now ? "<em>Happening now</em>" : ""}</div>`; };
+        const a = list(d => d === t), b = list(d => d === tm), c = list(d => d > tm).slice(0, 6);
+        return `<div class="tvx-col"><h3>${title}</h3><h4>Today</h4>${a.map(v => item(v)).join("") || "<p>No activities today.</p>"}${b.length ? `<h4>Tomorrow</h4>${b.map(v => item(v)).join("")}` : ""}${c.length ? `<h4>Coming up</h4>${c.map(v => item(v, 1)).join("")}` : ""}</div>`;
+      };
+      return { title: "Schedule", body: `<div class="tvx-cols">${col("MENRO", "head")}${col("Department Activities", "department")}</div>` };
+    },
+    pr() {
+      const list = activePR();
+      return { title: "Purchase Requests (" + list.length + ")", body: list.map(p => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(p.title)}</b><span>${p.prNo ? "PR No. " + esc(p.prNo) : "Purchase request"}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="pr">${esc(p.office)}</em><span>Updated ${fmtWhen(p.updatedAt)}</span></div></div>`).join("") || empty("No purchase requests in progress.") };
+    },
+    payroll() {
+      const list = recentPayrolls();
+      return { title: "Payroll (" + list.length + ")", body: list.map(p => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(p.group)}</b><span>${esc(payLabel(p).split(" \u00b7 ").slice(1).join(" \u00b7 "))}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="pr">${esc(p.location)}</em><span>Updated ${fmtWhen(p.updatedAt)}</span></div></div>`).join("") || empty("No payroll batches to show.") };
+    },
+    rating() {
+      const t = summarize(monthFb()), max = Math.max(1, ...t.dist);
+      const month = new Date().toLocaleDateString("en-PH", { timeZone: TZ, month: "long", year: "numeric" });
+      return { title: "Client Rating - " + month, body: t.n ? `<div class="tvx-rate"><div class="tvx-rbig"><b>${t.overall.toFixed(1)}</b><span>out of 5</span>${starsHtml(t.overall)}<small>Based on ${t.n} client${t.n === 1 ? "" : "s"} this month</small></div>
+        <div class="tvx-rdist">${t.dist.map((n, i) => `<div class="tvx-rr"><span>${5 - i} ★</span><div class="tvx-bar"><i style="width:${n / max * 100}%"></i></div><b>${n}</b></div>`).join("")}</div></div>` : empty("No ratings yet this month.") };
+    },
+    nests() {
+      const list = activeNests();
+      return { title: "Nest Watch (" + list.length + ")", body: `<div class="tvx-grid">` + list.map(({ n, i }) => {
+        const big = i.left > 0 ? `<div class="tvx-num"><b>${i.left}</b><span>${i.left === 1 ? "day left" : "days left"}</span></div>` : `<div class="tvx-num"><b>${i.left === 0 ? "Today" : "+" + (-i.left)}</b><span>${i.left === 0 ? "expected to hatch" : (i.left === -1 ? "day overdue" : "days overdue")}</span></div>`;
+        return `<div class="tvx-card" data-s="${esc(i.phase)}"><div class="tvx-ch"><b>${esc(n.name)}</b><em class="tvx-badge" data-s="${esc(i.phase)}">${esc(i.phase)}</em></div><span class="tvx-loc">${esc(n.location)}</span>${big}<div class="tvx-bar"><i style="width:${i.pct}%"></i></div><span class="tvx-sm">Day ${i.day} of ${i.total} &middot; expected ${fmtDay(i.hatch)}</span></div>`;
+      }).join("") + `</div>` };
     }
-    const stamp = x => String(x.updatedAt || x.receivedAt || x.received || "");
+  };
+
+  // ---- showing a screen ----
+  function dots() { q("#tvDots").innerHTML = visible().map(s => `<span class="${s.k === cur ? "on" : ""}" title="${s.t}"></span>`).join(""); }
+  function fill() {                                           // replaces only the text inside, so the scroll position stays
+    const s = BUILD[cur](); q("#tvH").textContent = s.title; q("#tvBody").innerHTML = s.body; dots();
+    ticker();
+  }
+  function show(k) {
+    if (stopScroll) { stopScroll(); stopScroll = null; }
+    cur = k;
+    q("#tvMain").innerHTML = `<section class="tvx-screen"><h2 class="tvx-h" id="tvH"></h2><div class="tvx-scroll" id="tvScroll"><div id="tvBody"></div></div></section>`;
+    fill();
+    const sc = q("#tvScroll"), over = sc.scrollHeight - sc.clientHeight;
+    dwell = over > 2 ? Math.min(90, DWELL + over / 30 + 8) : DWELL;          // a long list gets more time to scroll
+    elapsed = 0;
+    const bar = q("#tvProg"); bar.style.animation = "none"; void bar.offsetWidth;
+    if (mode === "auto") bar.style.animation = "tvxp " + dwell + "s linear forwards"; else bar.style.width = "0";
+    stopScroll = autoScroll(sc);
+    el.querySelectorAll("#tvModes [data-m]").forEach(b => b.classList.toggle("on", b.dataset.m === mode));
+    q("#tvLevel").textContent = LEVELS[level];
+  }
+  function next() {
+    const keys = visible().map(s => s.k), i = keys.indexOf(cur);
+    show(keys[(i + 1) % keys.length] || "letters");
+  }
+  function ticker() {
     const items = [...data.letters.map(l => ({ t: stamp(l), h: `${esc(l.subject)} &ndash; ${esc(l.from)} &ndash; <b>${esc(l.status)}</b> &ndash; Assigned to ${esc(l.holder || "Unassigned")}` })),
-      ...data.prs.map(x => ({ t: stamp(x), h: `PR: ${esc(x.title)} &ndash; now at <b>${esc(x.office)}</b>` }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 10);
-    const html = items.length ? items.map(i => `<span class="tv-seg">${i.h}</span>`).join("") : '<span class="tv-seg">No updates yet</span>';
+      ...data.prs.map(p => ({ t: stamp(p), h: `PR: ${esc(p.title)} &ndash; now at <b>${esc(p.office)}</b>` })),
+      ...recentPayrolls().map(p => ({ t: stamp(p), h: `Payroll: ${esc(payLabel(p))} &ndash; now at <b>${esc(p.location)}</b>` })),
+      ...activeNests().map(({ n, i }) => ({ t: stamp(n), h: `Nest ${esc(n.name)} &ndash; ${esc(n.location)} &ndash; <b>${esc(i.label)}</b>` }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 12);
+    const html = items.length ? items.map(i => `<span class="tvx-seg">${i.h}</span>`).join("") : '<span class="tvx-seg">No updates yet</span>';
     if (html !== lastTicker) {                                // only restart the ticker when its text really changed
-      lastTicker = html;
-      const tr = q("#tvTrack"); tr.innerHTML = html + html;
+      lastTicker = html; const tr = q("#tvTrack"); tr.innerHTML = html + html;
       tr.style.animationDuration = Math.max(25, tr.scrollWidth / 2 / 90) + "s";
     }
   }
-  function fillSched() { if (q("#tvHead")) { q("#tvHead").innerHTML = schedCol("MENRO", "head"); q("#tvDept").innerHTML = schedCol("Department Activities", "department"); } }
-  function tick() {
+  function clock() {
     const n = new Date();
     q("#tvTime").textContent = n.toLocaleTimeString("en-PH", { timeZone: TZ, hour: "numeric", minute: "2-digit" });
     q("#tvDate").textContent = n.toLocaleDateString("en-PH", { timeZone: TZ, weekday: "long", year: "numeric", month: "long", day: "numeric" });
-    if (n.getSeconds() % 30 === 0) fillSched();
   }
+  const tick = setInterval(() => {                            // every quarter second: time on screen, and when to move on
+    if (!hover) elapsed += 0.25;
+    if (mode === "auto" && elapsed >= dwell) next();
+    if (++secs % 4 === 0) clock();
+    if (secs % 120 === 0) fill();
+  }, 250);
+  q("#tvMain").onmouseenter = () => { hover = true; q("#tvProg").style.animationPlayState = "paused"; };
+  q("#tvMain").onmouseleave = () => { hover = false; q("#tvProg").style.animationPlayState = "running"; };
 
   el.onclick = e => {
     const b = e.target.closest("button"); if (!b) return;
-    if (b.dataset.v) { view = b.dataset.v; build(); }
-    else if (b.id === "tvLevel") { level = (level + 1) % 3; build(); }
+    if (b.dataset.m) { mode = b.dataset.m; show(mode === "auto" ? (has(cur) ? cur : "letters") : mode); }
+    else if (b.id === "tvLevel") { level = (level + 1) % 3; show(cur); }
     else if (b.id === "tvFull") { (document.fullscreenElement ? document.exitFullscreen() : el.requestFullscreen && el.requestFullscreen()).catch(() => {}); }
     else if (b.id === "tvExit") closeTV();
     else if (b.id === "tvOut") logout();
   };
   const onKey = e => { if (e.key === "Escape" && !kiosk) closeTV(); };
   document.addEventListener("keydown", onKey);
-  const clock = setInterval(tick, 1000);
   document.body.classList.add("tv-on");
-  build(); tick();
+  clock(); show("letters");
   if (!kiosk) { try { const p = el.requestFullscreen && el.requestFullscreen(); if (p && p.catch) p.catch(() => {}); } catch (e) {} }
 
   inst = {
-    update(d) { data = { letters: d.letters || data.letters, events: d.events || data.events, prs: d.prs || data.prs }; fill(); fillSched(); },
+    update(d) {
+      data = { letters: d.letters || data.letters, events: d.events || data.events, prs: d.prs || data.prs, nests: d.nests || data.nests, feedback: d.feedback || data.feedback, payrolls: d.payrolls || data.payrolls };
+      if (mode === "auto" && !has(cur)) next(); else fill();
+    },
     destroy() {
-      clearInterval(clock); if (stopScroll) stopScroll(); document.removeEventListener("keydown", onKey);
+      clearInterval(tick); if (stopScroll) stopScroll(); document.removeEventListener("keydown", onKey);
       el.remove(); document.body.classList.remove("tv-on");
       try { if (document.fullscreenElement) document.exitFullscreen(); } catch (e) {}
     }
@@ -129,8 +192,8 @@ export function openTV(first, { kiosk = false } = {}) {
 
 // Sir JC's page: a button that opens the display on this computer.
 export const tvPage = { id: "tv", label: "TV Display", render: (sec, ctx) => {
-  page(sec, "TV Display", "A read-only screen for the office TV: letters, the schedule, and a moving ticker.",
+  page(sec, "TV Display", "A read-only screen for the office TV. It rotates between Letters, Schedule, Purchase Requests, Payroll, Nest Watch and the client rating.",
     `<div class="card"><button type="button" class="btn" id="tvOpen">Open TV Display</button>
       <p class="note">Press Esc to leave it. The TV in the office should log in with its own account, so it stays read-only.</p></div>`);
-  sec.querySelector("#tvOpen").onclick = () => openTV({ letters: ctx.letters, events: ctx.events, prs: ctx.prs });
+  sec.querySelector("#tvOpen").onclick = () => openTV({ letters: ctx.letters, events: ctx.events, prs: ctx.prs, nests: ctx.nests, feedback: ctx.feedback, payrolls: ctx.payrolls });
 } };

@@ -9,6 +9,7 @@ export const ACCOUNTS = {
   "jayson@menro.test": { name: "Jayson", role: "archiving", label: "Archiving" },
   "jc@menro.test":     { name: "Sir JC", role: "menro",     label: "MENRO" },
   "zeus@menro.test":   { name: "Zeus", role: "pr",        label: "Purchase Requests" },
+  "alan@menro.test":   { name: "Alan", role: "payroll",    label: "Payroll Tracking" },
   "tv@menro.test":     { name: "TV Display", role: "tv",    label: "TV Display" }
 };
 export const logout = () => signOut(auth);
