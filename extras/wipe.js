@@ -2,7 +2,7 @@
 import { page } from "../core/ui.js";
 import { db } from "../core/firebase.js";
 // use the SAME firebase import URL/version that core/firebase.js uses:
-import { collection, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore.js";
+import { collection, getDocs, writeBatch } from "https://www.gstatic.com/firebasejs/THE-SAME-VERSION/firebase-firestore.js";
 
 const GROUPS = [
   ["Letters + photos", ["letters", "letterImages"]],
