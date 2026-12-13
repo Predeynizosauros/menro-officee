@@ -38,6 +38,8 @@ const START_SHUT = { menro: ["Documents", "Staff"] };
 // CJ has the same side as Jayson, but no nest monitoring and no inventory. The Firestore rules block it too.
 const HIDE_FOR = { "cj@menro.test": ["nests", "inventory", "archive"] };
 const hiddenFor = u => HIDE_FOR[(u.email || "").toLowerCase()] || [];
+// When a live listener fails, this prints WHICH one it was (for example "BLOCKED: nests permission-denied").
+const bad = name => err => console.error("BLOCKED:", name, err && (err.code || err.message));
 const nav = document.getElementById("nav"), main = document.getElementById("main"), who = document.getElementById("who"), box = document.getElementById("loginBox");
 let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], budgets = [], amounts = [], payrollError = "", budgetLines = [], budgetExpenses = [], feedback = [], stopFb = null, stopWork = null, stopPayroll = null, stopBudget = null, stopAmount = null, stopBLines = null, stopBExp = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null, lastId = null, lettersReady = false, docsReady = false;
 
@@ -99,6 +101,7 @@ onUser(u => {
   closeTV(); document.body.classList.toggle("tv-only", !!u && u.role === "tv");
   me = u; box.hidden = !!u;
   if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; documents = []; payrolls = []; budgets = []; amounts = []; payrollError = ""; budgetLines = []; budgetExpenses = []; return; }
+  console.log("Logged in as:", u.email, "| role:", u.role);      // helps to check that the TV account really has the tv role
   const side = SIDES[u.role];
   nav.innerHTML = navMarkup(u.role, side.pages, hiddenFor(u));
   page = side.pages[0]; openId = null; lastId = null;
@@ -106,31 +109,34 @@ onUser(u => {
   who.querySelector(".lo").onclick = logout;
   draw();
   if (["menro", "archiving"].includes(u.role)) loadSigDefaults();      // the default signatures for new documents
-  stopEv = watchEvents(e => { events = e; pushTv(); draw(true); }, err => console.error(err));
-  if (["menro", "pr", "tv"].includes(u.role)) stopPr = watchPRs(x => { prs = x; pushTv(); draw(true); }, err => console.error(err));
-  if (["menro", "archiving", "tv"].includes(u.role) && !hiddenFor(u).includes("nests")) stopNest = watchNests(x => { nests = x; pushTv(); draw(true); }, err => console.error(err));
-  if (["menro", "attendance"].includes(u.role)) stopWork = watchWorkers(x => { workers = x; draw(true); }, err => console.error(err));
+  stopEv = watchEvents(e => { events = e; pushTv(); draw(true); }, bad("events"));
+  if (["menro", "pr", "tv"].includes(u.role)) stopPr = watchPRs(x => { prs = x; pushTv(); draw(true); }, bad("purchaseRequests"));
+  if (["menro", "archiving", "tv"].includes(u.role) && !hiddenFor(u).includes("nests")) stopNest = watchNests(x => { nests = x; pushTv(); draw(true); }, bad("nests"));
+  if (["menro", "attendance"].includes(u.role)) stopWork = watchWorkers(x => { workers = x; draw(true); }, bad("workers"));
   // payroll batches (the TV can see where each one is, never the amounts)
   if (["menro", "payroll", "attendance", "tv"].includes(u.role)) {
     payrolls = []; payrollError = "";
-    stopPayroll = watchPayrolls(x => { payrolls = x; payrollError = ""; pushTv(); draw(true); }, err => { payrollError = err.code || err.message; console.error(err); draw(); });
+    stopPayroll = watchPayrolls(x => { payrolls = x; payrollError = ""; pushTv(); draw(true); }, err => { payrollError = err.code || err.message; bad("payrollTracking")(err); draw(); });
   }
   // amounts and the yearly budget (Alan and Sir JC only)
   if (["menro", "payroll", "attendance"].includes(u.role)) {
     budgets = []; amounts = [];
-    stopAmount = watchAmounts(x => { amounts = x; draw(true); }, err => console.error(err));
-    stopBudget = watchBudgets(x => { budgets = x; draw(true); }, err => console.error(err));
+    stopAmount = watchAmounts(x => { amounts = x; draw(true); }, bad("payrollAmounts"));
+    stopBudget = watchBudgets(x => { budgets = x; draw(true); }, bad("payrollBudgets"));
   }
   // budget monitoring: budget lines and the expenses logged against them (Sir JC and Zeus only)
   if (["menro", "pr"].includes(u.role)) {
     budgetLines = []; budgetExpenses = [];
-    stopBLines = watchBudgetLines(x => { budgetLines = x; draw(true); }, err => console.error(err));
-    stopBExp = watchBudgetExpenses(x => { budgetExpenses = x; draw(true); }, err => console.error(err));
+    stopBLines = watchBudgetLines(x => { budgetLines = x; draw(true); }, bad("budgetLines"));
+    stopBExp = watchBudgetExpenses(x => { budgetExpenses = x; draw(true); }, bad("budgetExpenses"));
   }
-  if (["menro", "tv"].includes(u.role)) stopFb = watchFeedbackFrom(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }).slice(0, 7) + "-01", x => { feedback = x; pushTv(); }, err => console.error(err));
-  stopDoc = watchDocuments(x => { documents = x; docsReady = true; refreshAlerts(); draw(true); }, err => console.error(err));
+  if (["menro", "tv"].includes(u.role)) stopFb = watchFeedbackFrom(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }).slice(0, 7) + "-01", x => { feedback = x; pushTv(); }, bad("feedback"));
+  // only the staff accounts may read documents (see the Firestore rules); the TV, Zeus and Alan would get "insufficient permissions"
+  if (["menro", "receiving", "approval", "archiving"].includes(u.role)) {
+    stopDoc = watchDocuments(x => { documents = x; docsReady = true; refreshAlerts(); draw(true); }, bad("documents"));
+  }
   stop = watchLetters(l => { letters = l; lettersReady = true; pushTv(); refreshAlerts(); draw(true); },
-    err => { main.innerHTML = `<section class="on"><p class="empty">Could not load the letters (${esc(err.code || err.message)}).</p></section>`; });
+    err => { bad("letters")(err); main.innerHTML = `<section class="on"><p class="empty">Could not load the letters (${esc(err.code || err.message)}).</p></section>`; });
 });
 
 nav.onclick = e => {
