@@ -15,7 +15,7 @@ import { STATUSES, importOld, isForwarded } from "../core/letters.js";
 import { signatoriesPage } from "../extras/signatories.js";
 import { inventoryPage } from "../extras/inventory.js";
 import { trackPage } from "../extras/track.js";
-
+import { wipePage } from "../extras/wipe.js";
 
 // same colors the status badges already use in style.css
 const STATUS_COLORS = { "For Review": "#c99a46", "For Inspection": "#628aa5", "Done": "#52876a", "Archive": "#929c95" };
@@ -178,3 +178,4 @@ pages.push(schedulePage);
 pages.push(prPage, nestPage, satisfactionPage, payrollPage, budgetPage, documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
 pages.push(signatoriesPage);
 pages.push(inventoryPage);
+pages.push(wipePage);

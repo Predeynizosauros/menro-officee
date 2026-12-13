@@ -25,7 +25,7 @@ form label{margin-bottom:13px}
 .osig b{display:block;padding-top:1.5mm;border-top:1px solid #000;text-align:center}
 .osig span{display:block;text-align:center}
 /* ---- TV display (new pieces; the base look is in style.css) ---- */
-body.tv-only .side, body.tv-only main{display:none}
+body.tv-only .side, body.tv-only #main{display:none}
 .tv-col.lc{display:flex;flex-direction:column;min-height:0}
 .tv-scroll{flex:1;min-height:0;overflow:hidden}
 .tvl{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:1.2vw;margin-bottom:.9vh;padding:1.3vh 1.2vw;background:rgba(255,255,255,.06);border-left:.3em solid #d5b36b;border-radius:.2em}

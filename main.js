@@ -11,6 +11,7 @@ import { watchWorkers } from "./core/attendance.js";
 import { watchPayrolls, watchBudgets, watchAmounts } from "./core/payroll.js";
 import { watchBudgetLines, watchBudgetExpenses } from "./core/budget.js";
 import { watchFeedbackFrom } from "./core/feedback.js";
+import { watchInventory, watchTrucks } from "./core/inventory.js";
 import { createAlerts } from "./core/alerts.js";
 import * as attendance from "./sides/attendance.js";
 import * as payroll from "./sides/payroll.js";
@@ -26,8 +27,8 @@ const SIDES = { receiving, approval, archiving, menro, tv, pr, attendance, payro
 const NAV_GROUPS = {
   receiving: [["Letters", ["new", "all"]], ["Client services", ["fb"]]],
   approval: [["Letter review", ["new", "fwd", "all", "archive", "track"]], ["Office", ["sched"]]],
-  archiving: [["Document workflow", ["ready", "inspection", "track", "outgoing", "report"]], ["Records", ["docs", "archive"]], ["Monitoring", ["nests"]]],
-  menro: [["Letters", ["dash", "final", "all", "archive", "track"]], ["Office", ["sched", "pr", "nests", "sat", "payroll", "budget", "tv"]], ["Documents", ["docs", "inspection", "outgoing", "report", "signatories"]], ["Staff", ["att", "workers", "summary"]]],
+  archiving: [["Document workflow", ["ready", "inspection", "track", "outgoing", "report"]], ["Records", ["docs", "archive"]], ["Monitoring", ["nests", "inventory"]]],
+  menro: [["Letters", ["dash", "final", "all", "archive", "track"]], ["Office", ["sched", "pr", "nests", "inventory", "sat", "payroll", "budget", "tv", "wipe"]], ["Documents", ["docs", "inspection", "outgoing", "report", "signatories"]], ["Staff", ["att", "workers", "summary"]]],
   tv: [["Display", ["tv"]]],
   pr: [["Purchasing", ["pr"]], ["Budget", ["budget"]]],
   attendance: [["Staff", ["att", "workers", "summary"]], ["Payroll", ["payroll"]]],
@@ -42,6 +43,7 @@ const hiddenFor = u => HIDE_FOR[(u.email || "").toLowerCase()] || [];
 const bad = name => err => console.error("BLOCKED:", name, err && (err.code || err.message));
 const nav = document.getElementById("nav"), main = document.getElementById("main"), who = document.getElementById("who"), box = document.getElementById("loginBox");
 let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], budgets = [], amounts = [], payrollError = "", budgetLines = [], budgetExpenses = [], feedback = [], stopFb = null, stopWork = null, stopPayroll = null, stopBudget = null, stopAmount = null, stopBLines = null, stopBExp = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null, lastId = null, lettersReady = false, docsReady = false;
+let inventory = [], trucks = [], stopInv = null, stopTruck = null;
 
 const pushTv = () => tvUpdate({ letters, events, prs, nests, feedback, payrolls });
 const go = id => { page = SIDES[me.role].pages.find(p => p.id === id) || page; openId = null; draw(); window.scrollTo(0, 0); };
@@ -66,7 +68,7 @@ function draw(fromData) {
   if (l) renderDetail(sec, l, me, () => { openId = null; draw(); });
   else {
     openId = null;
-    const context = { user: me, letters, events, documents, prs, nests, workers, payrolls, budgets, amounts, payrollError, budgetLines, budgetExpenses, feedback, go };
+    const context = { user: me, letters, events, documents, prs, nests, workers, payrolls, budgets, amounts, payrollError, budgetLines, budgetExpenses, feedback, inventory, trucks, go };
     context.onPayrollCreated = batch => { payrolls = [batch, ...payrolls.filter(item => item.id !== batch.id)]; context.payrolls = payrolls; };
     context.redraw = () => draw();      // lets a page redraw itself with the newest data (used by Budget monitoring)
     page.render(sec, context);
@@ -90,6 +92,8 @@ onUser(u => {
   if (stopDoc) { stopDoc(); stopDoc = null; }
   if (stopPr) { stopPr(); stopPr = null; }
   if (stopNest) { stopNest(); stopNest = null; }
+  if (stopInv) { stopInv(); stopInv = null; }
+  if (stopTruck) { stopTruck(); stopTruck = null; }
   if (stopWork) { stopWork(); stopWork = null; }
   if (stopPayroll) { stopPayroll(); stopPayroll = null; }
   if (stopBudget) { stopBudget(); stopBudget = null; }
@@ -100,7 +104,7 @@ onUser(u => {
   alerts.reset(); lettersReady = false; docsReady = false;
   closeTV(); document.body.classList.toggle("tv-only", !!u && u.role === "tv");
   me = u; box.hidden = !!u;
-  if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; documents = []; payrolls = []; budgets = []; amounts = []; payrollError = ""; budgetLines = []; budgetExpenses = []; return; }
+  if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; documents = []; payrolls = []; budgets = []; amounts = []; payrollError = ""; budgetLines = []; budgetExpenses = []; inventory = []; trucks = []; return; }
   console.log("Logged in as:", u.email, "| role:", u.role);      // helps to check that the TV account really has the tv role
   const side = SIDES[u.role];
   nav.innerHTML = navMarkup(u.role, side.pages, hiddenFor(u));
@@ -112,6 +116,11 @@ onUser(u => {
   stopEv = watchEvents(e => { events = e; pushTv(); draw(true); }, bad("events"));
   if (["menro", "pr", "tv"].includes(u.role)) stopPr = watchPRs(x => { prs = x; pushTv(); draw(true); }, bad("purchaseRequests"));
   if (["menro", "archiving", "tv"].includes(u.role) && !hiddenFor(u).includes("nests")) stopNest = watchNests(x => { nests = x; pushTv(); draw(true); }, bad("nests"));
+  // inventory and trucks (Jayson and Sir JC only, CJ is blocked)
+  if (["menro", "archiving"].includes(u.role) && !hiddenFor(u).includes("inventory")) {
+    stopInv = watchInventory(x => { inventory = x; draw(true); }, bad("inventoryItems"));
+    stopTruck = watchTrucks(x => { trucks = x; draw(true); }, bad("trucks"));
+  }
   if (["menro", "attendance"].includes(u.role)) stopWork = watchWorkers(x => { workers = x; draw(true); }, bad("workers"));
   // payroll batches (the TV can see where each one is, never the amounts)
   if (["menro", "payroll", "attendance", "tv"].includes(u.role)) {
