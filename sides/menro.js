@@ -7,10 +7,15 @@ import { prPage } from "../extras/pr.js";
 import { nestPage } from "../extras/nests.js";
 import { satisfactionPage } from "../extras/feedback.js";
 import { payrollPage } from "../extras/payroll.js";
+import { budgetPage } from "../extras/budget.js";
 import { documentsPage } from "../extras/documents.js";
 import { schedulePage } from "../extras/schedule.js";
 import { page, lettersTable, esc } from "../core/ui.js";
 import { STATUSES, importOld, isForwarded } from "../core/letters.js";
+import { signatoriesPage } from "../extras/signatories.js";
+import { inventoryPage } from "../extras/inventory.js";
+import { trackPage } from "../extras/track.js";
+
 
 // same colors the status badges already use in style.css
 const STATUS_COLORS = { "For Review": "#c99a46", "For Inspection": "#628aa5", "Done": "#52876a", "Archive": "#929c95" };
@@ -168,5 +173,8 @@ export const pages = [
   { id: "archive", label: "Archive", render: (sec, { letters }) =>
       page(sec, "Archive", "Letters you authorized for the archive.", `<div class="card">${lettersTable(letters.filter(l => l.status === "Archive"))}</div>`) }
 ];
+pages.push(trackPage);
 pages.push(schedulePage);
-pages.push(prPage, nestPage, satisfactionPage, payrollPage, documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
+pages.push(prPage, nestPage, satisfactionPage, payrollPage, budgetPage, documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
+pages.push(signatoriesPage);
+pages.push(inventoryPage);

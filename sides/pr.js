@@ -1,3 +1,4 @@
-// sides/pr.js - Sir Zeus: only the Purchase Requests page.
+// sides/pr.js - Sir Zeus: the Purchase Requests page and the Budget monitoring page.
 import { prPage } from "../extras/pr.js";
-export const pages = [prPage];
+import { budgetPage } from "../extras/budget.js";
+export const pages = [prPage, budgetPage];

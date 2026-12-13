@@ -2,11 +2,12 @@
 import { auth } from "./firebase.js";
 import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 
-// The Firestore security rules use the same four emails.
+// The Firestore security rules use the same emails.
 export const ACCOUNTS = {
   "jem@menro.test":    { name: "Jem",    role: "receiving", label: "Receiving" },
   "jean@menro.test":   { name: "Jean",   role: "approval",  label: "Approval" },
   "jayson@menro.test": { name: "Jayson", role: "archiving", label: "Archiving" },
+  "cj@menro.test":     { name: "CJ",     role: "archiving", label: "Archiving" },   // same letter work as Jayson, but no nests or inventory (see main.js and firestore.rules)
   "jc@menro.test":     { name: "Sir JC", role: "menro",     label: "MENRO" },
   "zeus@menro.test":   { name: "Zeus", role: "pr",        label: "Purchase Requests" },
   "alan@menro.test":   { name: "Alan", role: "payroll",    label: "Payroll Tracking" },

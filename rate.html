@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="fil">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MENRO Sariaya - Rate our service</title>
+<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="sides.css">
+</head>
+<body>
+<!-- The public rating page the QR code opens. It reuses extras/feedback.js and core/feedback.js, so do not delete them. -->
+<script type="module">
+  import { kiosk } from "./extras/feedback.js";
+  import { todayPH } from "./core/feedback.js";
+  const KEY = "menro.rated";                                   // soft limit: one rating per phone per day
+  const rated = () => { try { return localStorage.getItem(KEY) === todayPH(); } catch (e) { return false; } };
+  const remember = () => { try { localStorage.setItem(KEY, todayPH()); } catch (e) {} };
+  kiosk({ role: "public", name: "QR" }, remember, { public: true, alreadyRated: rated() });
+</script>
+</body>
+</html>

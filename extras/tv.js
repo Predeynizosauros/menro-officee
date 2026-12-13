@@ -1,4 +1,4 @@
-// extras/tv.js - the TV Display: full-size screens that rotate (Letters, Schedule, Purchase Requests, Payroll, Nest Watch, Ratings).
+// extras/tv.js - the TV Display: full-size screens that rotate (Letters, Schedule, PRs & Reimbursements, Payroll, Nest Watch, Ratings).
 // Read-only. It never shows remarks, letter contents, photos, or payroll amounts.
 import { esc, fmtWhen, page } from "../core/ui.js";
 import { logout } from "../core/auth.js";
@@ -7,7 +7,7 @@ import { summarize, starsHtml } from "../core/feedback.js";
 import { PAYROLL_CUTOFFS } from "../core/payroll.js";
 
 const TZ = "Asia/Manila", DWELL = 20, ORDER = ["For Review", "For Inspection", "Done", "Archive"];
-const SCREENS = [{ k: "letters", t: "Letters" }, { k: "sched", t: "Schedule" }, { k: "pr", t: "PR" }, { k: "payroll", t: "Payroll" }, { k: "nests", t: "Nests" }, { k: "rating", t: "Ratings" }];
+const SCREENS = [{ k: "letters", t: "Letters" }, { k: "sched", t: "Schedule" }, { k: "pr", t: "PR / Reimb." }, { k: "payroll", t: "Payroll" }, { k: "nests", t: "Nests" }, { k: "rating", t: "Ratings" }];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const addDays = (s, n) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const nowMin = () => { const [h, m] = new Date().toLocaleTimeString("en-GB", { timeZone: TZ, hour12: false, hour: "2-digit", minute: "2-digit" }).split(":"); return +h * 60 + +m; };
@@ -18,6 +18,7 @@ const byTime = (a, b) => (a.date + (a.startTime || "")).localeCompare(b.date + (
 const nowIn = v => { if (v.date !== today() || !v.startTime) return false; const s = mins(v.startTime), e = mins(v.endTime) ?? s + 60, n = nowMin(); return n >= s && n < e; };
 const stamp = x => String(x.updatedAt || x.receivedAt || x.received || "");
 const prevMonth = () => { const [y, m] = today().slice(0, 7).split("-").map(Number); return m === 1 ? (y - 1) + "-12" : y + "-" + String(m - 1).padStart(2, "0"); };
+const kind = p => (p.type === "Reimbursement" ? "Reimbursement" : "PR");      // records saved before reimbursements existed are PRs
 const payLabel = p => {
   const cut = PAYROLL_CUTOFFS.find(c => c.id === p.cutoff)?.label || p.cutoff;
   const [y, m] = String(p.month).split("-").map(Number);
@@ -93,7 +94,7 @@ export function openTV(first, { kiosk = false } = {}) {
     },
     pr() {
       const list = activePR();
-      return { title: "Purchase Requests (" + list.length + ")", body: list.map(p => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(p.title)}</b><span>${p.prNo ? "PR No. " + esc(p.prNo) : "Purchase request"}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="pr">${esc(p.office)}</em><span>Updated ${fmtWhen(p.updatedAt)}</span></div></div>`).join("") || empty("No purchase requests in progress.") };
+      return { title: "PRs & Reimbursements (" + list.length + ")", body: list.map(p => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(p.title)}</b><span>${esc(kind(p))}${p.prNo ? " &middot; AIP Code " + esc(p.prNo) : ""}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="pr">${esc(p.office)}</em><span>Updated ${fmtWhen(p.updatedAt)}</span></div></div>`).join("") || empty("No purchase requests or reimbursements in progress.") };
     },
     payroll() {
       const list = recentPayrolls();
@@ -140,7 +141,7 @@ export function openTV(first, { kiosk = false } = {}) {
   }
   function ticker() {
     const items = [...data.letters.map(l => ({ t: stamp(l), h: `${esc(l.subject)} &ndash; ${esc(l.from)} &ndash; <b>${esc(l.status)}</b> &ndash; Assigned to ${esc(l.holder || "Unassigned")}` })),
-      ...data.prs.map(p => ({ t: stamp(p), h: `PR: ${esc(p.title)} &ndash; now at <b>${esc(p.office)}</b>` })),
+      ...data.prs.map(p => ({ t: stamp(p), h: `${esc(kind(p))}: ${esc(p.title)} &ndash; now at <b>${esc(p.office)}</b>` })),
       ...recentPayrolls().map(p => ({ t: stamp(p), h: `Payroll: ${esc(payLabel(p))} &ndash; now at <b>${esc(p.location)}</b>` })),
       ...activeNests().map(({ n, i }) => ({ t: stamp(n), h: `Nest ${esc(n.name)} &ndash; ${esc(n.location)} &ndash; <b>${esc(i.label)}</b>` }))].sort((a, b) => b.t.localeCompare(a.t)).slice(0, 12);
     const html = items.length ? items.map(i => `<span class="tvx-seg">${i.h}</span>`).join("") : '<span class="tvx-seg">No updates yet</span>';
@@ -192,7 +193,7 @@ export function openTV(first, { kiosk = false } = {}) {
 
 // Sir JC's page: a button that opens the display on this computer.
 export const tvPage = { id: "tv", label: "TV Display", render: (sec, ctx) => {
-  page(sec, "TV Display", "A read-only screen for the office TV. It rotates between Letters, Schedule, Purchase Requests, Payroll, Nest Watch and the client rating.",
+  page(sec, "TV Display", "A read-only screen for the office TV. It rotates between Letters, Schedule, PRs and Reimbursements, Payroll, Nest Watch and the client rating.",
     `<div class="card"><button type="button" class="btn" id="tvOpen">Open TV Display</button>
       <p class="note">Press Esc to leave it. The TV in the office should log in with its own account, so it stays read-only.</p></div>`);
   sec.querySelector("#tvOpen").onclick = () => openTV({ letters: ctx.letters, events: ctx.events, prs: ctx.prs, nests: ctx.nests, feedback: ctx.feedback, payrolls: ctx.payrolls });

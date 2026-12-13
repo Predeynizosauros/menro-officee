@@ -6,7 +6,8 @@ import { STATUSES, PEOPLE, canSetStatus, permit, isForwarded, setStatus, assign,
 
 export function renderDetail(sec, l, user, close) {
   const fwd = isForwarded(l), archived = l.status === "Archive";
-  const stOpts = [...new Set([l.status, ...STATUSES.filter(s => canSetStatus(user.role, l.status, s))])];
+  // Archive is never in the dropdown. Jean uses the "Authorize Archive" button when a letter is Done.
+  const stOpts = [...new Set([l.status, ...STATUSES.filter(s => s !== "Archive" && canSetStatus(user.role, l.status, s))])];
   const showAssign = permit("assign", user.role) && (!archived || user.role === "menro");
   const holder = l.holder || "Unassigned";
   const holders = ["Unassigned", ...PEOPLE]; if (!holders.includes(holder)) holders.push(holder);
@@ -18,8 +19,8 @@ export function renderDetail(sec, l, user, close) {
   if (stOpts.length > 1) ctl.push(`<label>Status${sel("dSt", stOpts, l.status)}</label>`);
   if (showAssign) ctl.push(`<label>Assigned to${sel("dWho", holders, holder)}</label>`);
   if (permit("forward", user.role) && !fwd && !archived) ctl.push(`<button type="button" class="btn" id="dFwd">Forward to MENRO</button>`);
-  if (permit("ret", user.role) && fwd && !archived) ctl.push(`<button type="button" class="btn alt" id="dRet">Return to Approval</button>`);
-  if (user.role === "menro" && l.status === "Done") ctl.push(`<button type="button" class="btn" id="dArc">Authorize Archive</button>`);
+  if (permit("ret", user.role) && fwd && !archived) ctl.push(`<button type="button" class="btn alt" id="dRet">Return to Admin</button>`);
+  if (l.status === "Done" && canSetStatus(user.role, l.status, "Archive")) ctl.push(`<button type="button" class="btn" id="dArc">Authorize Archive</button>`);
   if (permit("del", user.role)) ctl.push(`<button type="button" class="btn alt lw-danger" id="dDel">Delete letter</button>`);
 
   const hist = [...(l.history || [])].reverse().map(h =>
@@ -48,11 +49,7 @@ export function renderDetail(sec, l, user, close) {
   };
   sec.querySelector("#dBack").onclick = close;
   const on = (id, ev, fn) => { const el = sec.querySelector(id); if (el) el.addEventListener(ev, fn); };
-  on("#dSt", "change", e => {
-    const to = e.target.value;
-    if (to === "Archive" && !confirm("Authorize this letter for the Archive?")) { e.target.value = l.status; return; }
-    run(() => setStatus(l, to, user));
-  });
+  on("#dSt", "change", e => run(() => setStatus(l, e.target.value, user)));
   on("#dWho", "change", e => run(() => assign(l, e.target.value, user)));
   on("#dFwd", "click", () => confirm("Forward this letter to MENRO for final review?") && run(() => forward(l, user)));
   on("#dRet", "click", () => run(() => returnToJean(l, user)));

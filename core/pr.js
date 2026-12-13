@@ -1,4 +1,5 @@
-// core/pr.js - Purchase Requests (PR): the list of offices, the records, and up to 5 photos per PR.
+// core/pr.js - Purchase Requests (PR) and Reimbursements: the list of offices, the records, and up to 5 photos each.
+// A reimbursement works exactly like a PR. The only difference is the `type` field on the record.
 import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -7,6 +8,11 @@ export const START = "MENRO", DONE = "Completed";
 export const OFFICES = [START, "OMPDC", "Municipal Accountant", "Budget Office", "Treasury Office", "Admin Office", "Mayor's Office", DONE];
 export const MAX_PR_PHOTOS = 5;
 export const prImgCache = new Map();               // prId -> [{n, data}]
+
+// type: "PR" or "Reimbursement". Records saved before reimbursements existed have no type and count as PRs.
+export const TYPES = ["PR", "Reimbursement"];
+export const typeOf = p => (p && p.type === "Reimbursement" ? "Reimbursement" : "PR");
+export const typeWord = t => (t === "Reimbursement" ? "reimbursement" : "PR");     // how it reads inside a sentence
 
 const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
 const hist = p => (Array.isArray(p.history) ? p.history : []);
@@ -19,10 +25,11 @@ export function watchPRs(ok, fail) {
     ok(l);
   }, fail || console.error);
 }
-export async function createPR({ title, prNo }, user) {
+// prNo is the AIP Code (the field keeps its old name so older records still work).
+export async function createPR({ title, prNo, type }, user) {
   if (user.role !== "menro") throw refuse();
   const now = new Date().toISOString(), id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  await setDoc(doc(db, "purchaseRequests", id), { title, prNo: prNo || "", office: START, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now,
+  await setDoc(doc(db, "purchaseRequests", id), { title, prNo: prNo || "", type: TYPES.includes(type) ? type : "PR", office: START, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now,
     history: [{ at: now, by: user.name, type: "Created", from: "", to: START, note: "" }] });
   return id;
 }
@@ -54,7 +61,7 @@ export async function addPrPhoto(prId, dataUrl, user) {
   if (!canUpdatePR(user)) throw refuse();
   const list = prImgCache.get(prId) || [];
   const n = [1, 2, 3, 4, 5].find(x => !list.some(p => p.n === x));
-  if (!n) throw new Error("A PR can have up to " + MAX_PR_PHOTOS + " pages.");
+  if (!n) throw new Error("Up to " + MAX_PR_PHOTOS + " pages can be added.");
   await setDoc(doc(db, "prPhotos", prId + "_" + n), { prId, n, data: dataUrl, createdBy: user.name, createdAt: new Date().toISOString() });
   prImgCache.set(prId, [...list, { n, data: dataUrl }].sort((a, b) => a.n - b.n));
 }

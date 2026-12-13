@@ -1,22 +1,29 @@
 // extras/report.js - the Activity Report (page 1) with Photo Documentation pages after it, 4 photos per page.
 import { esc } from "../core/ui.js";
-import { saveDocument, loadPhotos, savePhoto, deletePhoto } from "../core/documents.js";
+import { saveDocument, loadPhotos, savePhoto, deletePhoto, defaultSigs, legacySigs, normSigs } from "../core/documents.js";
 import { setStatus } from "../core/letters.js";
 import { compressImage, errText } from "../core/images.js";
 import { takePhoto } from "../core/camera.js";
+import { sigEditor, sigsReportHtml } from "./signatories.js";
 
 const MAX_PHOTOS = 20;
+const PAPERS = {                                  // width and height in mm
+  short: { label: "Short (8.5 x 11 in)", w: 215.9, h: 279.4 },
+  a4: { label: "A4 (210 x 297 mm)", w: 210, h: 297 },
+  long: { label: "Long (8.5 x 13 in)", w: 215.9, h: 330.2 }
+};
 const MENRO_NAME = "Municipal Environment and Natural Resources Office (MENRO)";
 const SUGGEST = ["Sariaya Public Information Office (SPIO)", "the 512th PCGA Squadron CGADSTL", "Bantay Dagat", "Barangay officials"];
 const BODY2 = "The sea turtles were assessed to be in good condition and were safely returned to their natural marine habitat following proper handling and safety protocols.";
 let cur = null;
 
 const blank = () => ({ id: null, letterId: "", loaded: true, photos: [], removed: [],
-  data: { count: "", species: "Olive Ridley sea turtles", scientific: "Lepidochelys olivacea", location: "", date: "", partners: [], body2: BODY2, photos: [] } });
+  data: { count: "", species: "Olive Ridley sea turtles", scientific: "Lepidochelys olivacea", location: "", date: "", partners: [], body2: BODY2, photos: [], sigs: defaultSigs("report") } });
 export const startReport = (letter, prefill) => { cur = blank(); if (letter) cur.letterId = letter.id; if (prefill) Object.assign(cur.data, prefill); };
 export const openReport = d => {
   cur = { id: d.id, letterId: d.letterId || "", loaded: false, photos: [], removed: [], data: JSON.parse(JSON.stringify(d.data || {})) };
   cur.data.partners = cur.data.partners || []; cur.data.photos = cur.data.photos || [];
+  cur.data.sigs = cur.data.sigs ? normSigs(cur.data.sigs) : legacySigs("report", cur.data);        // an older report keeps the signature it always had
 };
 
 const ones = ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];
@@ -35,7 +42,7 @@ function pagesHtml() {
   const date = d.date ? new Date(d.date + "T00:00").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
   const paras = String(d.body2 || "").split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x).replace(/\n/g, "<br>")}</p>`).join("");
   let out = pageHtml(`<h1 class="rt">Activity Report</h1><div class="rbody"><p>A total of <b>${cnt ? esc(cnt) : blankSp} ${d.species ? esc(d.species) : ""}${d.scientific ? ` (<i>${esc(d.scientific)}</i>)` : ""}</b> were successfully released at ${b(d.location)} on ${b(date)} through the joint efforts of the ${who}.</p>${paras}</div>
-    <div class="rsig"><div class="rn">NOTED BY:</div><b>FOR. JOHN CARLO D. MANALO</b><i>MENRO I</i></div>`);
+    ${sigsReportHtml(d.sigs)}`);
   for (let i = 0; i < cur.photos.length; i += 4) {
     const cells = [0, 1, 2, 3].map(k => { const p = cur.photos[i + k]; return p ? `<figure><div class="rph"><img src="${p.data}" alt="" style="width:${p.size || 100}%;height:${p.size || 100}%;object-fit:${p.fit === "contain" ? "contain;border:0" : "cover"}"></div><figcaption>${esc(p.caption || "")}</figcaption></figure>` : '<figure class="empty"></figure>'; }).join("");
     out += pageHtml(`<h2 class="rt2">Photo Documentation</h2><div class="rgrid">${cells}</div>`);
@@ -52,6 +59,8 @@ function render(sec, { user, letters, go }) {
   <div class="letter-wrap"><div class="card noprint">
     <h3>Linked letter</h3>
     <label class="fl1">Is this for an incoming letter?<select data-link><option value="">(not linked)</option>${linkable.map(l => `<option value="${esc(l.id)}"${l.id === cur.letterId ? " selected" : ""}>${esc(l.subject)} - ${esc(l.from)}</option>`).join("")}</select></label>
+        <h3>Paper size</h3>
+    <label class="fl1">Size for the report and printing<select data-k="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${(d.paper || "short") === k ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></label>
     <h3>What happened</h3>
     <div class="formrow"><label class="fl1">How many?<input data-k="count" type="number" min="1" value="${v("count")}"></label><label class="fl1">Date<input data-k="date" type="date" value="${v("date")}"></label></div>
     <label class="fl1">What (common name)<input data-k="species" value="${v("species")}"></label>
@@ -69,7 +78,8 @@ function render(sec, { user, letters, go }) {
     <label class="fl1">Size of all photos <span id="rAllN">100%</span><input type="range" id="rAll" min="40" max="100" step="5" value="100"></label>
     <div style="margin:-6px 0 10px"><button type="button" class="btn alt" id="rCam">Take a photo with the camera</button></div>
     <div id="rThumbs" class="gal"></div>
-    <p class="note">Signed by: JOHN CARLO D. MANALO, MENRO I (fixed on every report)</p>
+    <h3>Signatures</h3>
+    <div id="sigBox"></div>
     <div class="tp-actions" style="justify-content:flex-start;flex-wrap:wrap">
       <button type="button" class="btn" id="rSave">Save report</button><button type="button" class="btn alt" id="rPrint">Print</button>
       <button type="button" class="btn alt" id="rDone">Save and mark letter Done</button><button type="button" class="btn alt" id="rNew">New blank report</button></div>
@@ -79,8 +89,12 @@ function render(sec, { user, letters, go }) {
   const q = s => sec.querySelector(s), msg = q("#rMsg");
   let pg = document.getElementById("pg");
   if (!pg) { pg = document.createElement("style"); pg.id = "pg"; document.head.appendChild(pg); }
-  pg.textContent = "@page{size:215.9mm 279.4mm;margin:0}";
-  const preview = () => { q("#rPages").innerHTML = pagesHtml(); };
+  const preview = () => {
+    const p = PAPERS[d.paper] || PAPERS.short, box = q("#rPages");
+    box.style.setProperty("--w", p.w); box.style.setProperty("--h", p.h);        // the preview pages
+    pg.textContent = `@page{size:${p.w}mm ${p.h}mm;margin:0}`;                    // the printed paper
+    box.innerHTML = pagesHtml();
+  };
   const drawPartners = () => {
     q("#rPartners").innerHTML = d.partners.map((p, i) => `<div class="chk"><input data-pi="${i}" value="${esc(p)}" placeholder="Name of the office or group"><button type="button" class="tk-act" data-prm="${i}">Remove</button></div>`).join("") + '<button type="button" class="tk-act" data-padd>+ Add another</button>';
     q("#rChips").innerHTML = SUGGEST.filter(x => !d.partners.includes(x)).map(x => `<button type="button" class="tk-act" data-chip="${esc(x)}">+ ${esc(x)}</button>`).join("");
@@ -90,6 +104,7 @@ function render(sec, { user, letters, go }) {
     q("#rCam").textContent = cur.photos.length ? "Take another photo" : "Take a photo with the camera";
   };
   drawPartners(); drawThumbs(); preview();
+  sigEditor(q("#sigBox"), d.sigs, { onChange: preview });
   if (!cur.loaded) {                                           // a saved report: bring its photos back, in their saved order
     const mine = cur;
     loadPhotos(mine.id).then(list => {

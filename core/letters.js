@@ -5,11 +5,25 @@ import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc } from "https://
 export const STATUSES = ["For Review", "For Inspection", "Done", "Archive"];
 export const PEOPLE = ["CJ", "Zeus", "Alan", "Jason", "Sir JC"];
 
-// Which statuses each role may set. Only Sir JC can set Archive.
+// Jayson and CJ do the same work, so a letter has to reach the right one.
+// A letter is "mine" when its holder is my name, or when nobody has it yet (Unassigned).
+// The list above spells Jayson as "Jason", so for Jayson both spellings count.
+export const isMine = (l, user) => {
+  const holder = l.holder || "Unassigned";
+  if (holder === "Unassigned") return true;
+  const names = user.name === "Jayson" ? ["Jayson", "Jason"] : [user.name];
+  return names.includes(holder);
+};
+
+// Which statuses each role may set.
+// Only Jean (approval) can set Archive, and only when the letter is Done. Sir JC cannot set Archive.
 // (The Firestore rules enforce the same thing on the server.)
-const ALLOWED = { menro: STATUSES, approval: [], archiving: ["For Inspection", "Done"], receiving: [] };
-export const canSetStatus = (role, from, to) =>
-  role === "menro" ? STATUSES.includes(to) : (ALLOWED[role] || []).includes(to) && from !== "Archive";
+const ALLOWED = { archiving: ["For Inspection", "Done"], receiving: [] };
+export const canSetStatus = (role, from, to) => {
+  if (role === "menro") return STATUSES.includes(to) && to !== "Archive";
+  if (role === "approval") return to === "Archive" && from === "Done";
+  return (ALLOWED[role] || []).includes(to) && from !== "Archive";
+};
 
 // Live list of all letters, newest first. Returns a function that stops listening.
 // Letters that were deleted (soft delete) are left out, so they disappear from every page.
@@ -51,7 +65,8 @@ export async function importOld(by) {
 export const TYPES = ["Inspection", "Permit", "Complaint", "Request", "Notice of Meeting", "Other"];
 
 // Who may do what (the Firestore rules enforce the same on the server).
-const CAN = { assign: ["menro"], forward: ["approval"], ret: ["menro"], del: ["menro"] };
+// assign = change who has the letter. Sir JC and Jean (his secretary) can both do it.
+const CAN = { assign: ["menro", "approval"], forward: ["approval"], ret: ["menro"], del: ["menro"] };
 export const permit = (action, role) => (CAN[action] || []).includes(role);
 const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
 
@@ -97,9 +112,10 @@ export async function forward(l, user) {
   if (!permit("forward", user.role)) throw refuse();
   return patch(l, {}, { type: "Forwarded to MENRO", to: "MENRO" }, user);
 }
+// Sir JC sends the letter back to Admin (Jean), so she can track it and change where it is.
 export async function returnToJean(l, user) {
   if (!permit("ret", user.role)) throw refuse();
-  return patch(l, {}, { type: "Returned for processing", to: "Approval" }, user);
+  return patch(l, {}, { type: "Returned for processing", to: "Admin" }, user);
 }
 
 // Soft delete: the letter is only marked as deleted, so it disappears from every list

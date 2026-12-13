@@ -1,15 +1,20 @@
 // extras/outgoing.js - other outgoing letters (not inspection forms): saved, printable, with the MENRO header and footer.
 import { esc } from "../core/ui.js";
-import { saveDocument, SIGNATORY } from "../core/documents.js";
+import { saveDocument, defaultSigs, legacySigs, normSigs } from "../core/documents.js";
 import { setStatus } from "../core/letters.js";
+import { sigEditor, sigsOutgoingHtml } from "./signatories.js";
 
 const DIM = { a4: [210, 297], short: [215.9, 279.4], long: [215.9, 330.2] };
 const SIZE = { s: "11pt", m: "12pt", l: "13pt" };
 let cur = null;
 const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
-const blank = () => ({ id: null, letterId: "", data: { paper: "a4", text: "m", date: todayISO(), dateStyle: "mdy", dateAlign: "left", salutation: "Sir/Madam:" } });
+const blank = () => ({ id: null, letterId: "", data: { paper: "a4", text: "m", date: todayISO(), dateStyle: "mdy", dateAlign: "left", salutation: "Sir/Madam:", sigs: defaultSigs("outgoing") } });
 export const startOutgoing = letter => { cur = blank(); if (letter) { cur.letterId = letter.id; cur.data.toOffice = letter.from || ""; cur.data.subject = "Re: " + (letter.subject || ""); } };
-export const openOutgoing = d => { cur = { id: d.id, letterId: d.letterId || "", data: Object.assign(blank().data, JSON.parse(JSON.stringify(d.data || {}))) }; };
+export const openOutgoing = d => {
+  const saved = JSON.parse(JSON.stringify(d.data || {}));
+  cur = { id: d.id, letterId: d.letterId || "", data: Object.assign(blank().data, saved) };
+  cur.data.sigs = saved.sigs ? normSigs(saved.sigs) : legacySigs("outgoing", saved);          // an older letter keeps the signature it always had
+};
 
 // The date in the style the office chooses.
 function formalDate(iso, style) {
@@ -40,7 +45,8 @@ function render(sec, { user, letters, go }) {
     ${inp("toName", "To (name)")}${inp("toTitle", "Position")}${inp("toOffice", "Office / address")}
     ${inp("subject", "Subject")}${inp("salutation", "Salutation")}
     <label class="fl1">Body (leave a blank line between paragraphs)<textarea data-k="body" rows="10">${v("body")}</textarea></label>
-    <p class="note">Signed by: ${esc(SIGNATORY.name)}, ${esc(SIGNATORY.title)} (fixed on every document)</p>
+    <h3>Signatures</h3>
+    <div id="sigBox"></div>
     <div class="tp-actions" style="justify-content:flex-start;flex-wrap:wrap">
       <button type="button" class="btn" id="oSave">Save document</button>
       <button type="button" class="btn alt" id="oPrint">Print</button>
@@ -50,7 +56,7 @@ function render(sec, { user, letters, go }) {
   </div>
   <div class="rpages"><div class="rpage" id="oPage"><img class="rh" src="assets/report-header.png" alt="" onerror="this.style.visibility='hidden'">
     <div class="rmain" id="oMain"><div class="od" id="p_date"></div><div class="od" id="p_to"></div><div class="od" id="p_subj"></div><div class="ob rbody" id="p_body"></div>
-      <div class="osig"><b id="p_sign"></b><span id="p_title"></span></div></div>
+      <div id="p_sigs" style="display:contents"></div></div>
     <img class="rf" src="assets/report-footer.png" alt="" onerror="this.style.visibility='hidden'"></div>
     <p class="note noprint" id="oFit" style="margin:0"></p></div></div>`;
 
@@ -66,11 +72,12 @@ function render(sec, { user, letters, go }) {
     q("#p_to").innerHTML = [fv("toName"), fv("toTitle"), fv("toOffice")].filter(Boolean).map((x, i) => i === 0 ? `<b>${esc(x)}</b>` : esc(x)).join("<br>") + (fv("salutation") ? `<p style="margin:4mm 0 0">${esc(fv("salutation"))}</p>` : "");
     q("#p_subj").innerHTML = fv("subject") ? `<b>SUBJECT:</b> ${esc(fv("subject"))}` : "";
     q("#p_body").innerHTML = fv("body").split(/\n\s*\n/).map(p => p.trim()).filter(Boolean).map(p => `<p>${esc(p).replace(/\n/g, "<br>")}</p>`).join("");
-    q("#p_sign").textContent = SIGNATORY.name; q("#p_title").textContent = SIGNATORY.title;
+    q("#p_sigs").innerHTML = sigsOutgoingHtml(d.sigs);
     const m = q("#oMain");                                   // warn when the letter no longer fits on one page
     q("#oFit").textContent = m.scrollHeight > m.clientHeight + 2 ? "This letter is longer than one page. Shorten it, or choose a smaller text size or a longer paper." : "";
   }
   paper();
+  sigEditor(q("#sigBox"), d.sigs, { onChange: paper });
 
   sec.oninput = e => {
     const t = e.target;
