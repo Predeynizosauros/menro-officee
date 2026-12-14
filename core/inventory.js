@@ -1,7 +1,7 @@
 // core/inventory.js - inventory monitoring for Jayson and Sir JC.
 //  * "stock" items (seedlings, supplies): a number that goes down by itself every time something is given, used or lost.
 //  * "tool" items (pala and other equipment): borrowed and returned, so we always know how many are out and who has them.
-//  * trucks: plate number, driver and status, with a history of every change.
+//  * vehicles: plate number, driver and status, with a history of every change.
 import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, setDoc, deleteDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
@@ -73,12 +73,13 @@ async function change(id, fn, user) {
 const entry = (user, e) => ({ at: now(), by: user.name, who: "", activity: "", note: "", ...e });
 
 // Seedlings and supplies: add stock, given out, used in an activity, died / lost.
+// (The field is still saved as "activity" so older records keep working, but it is the Location now.)
 export async function stockMove(item, code, qty, d, user) {
   if (!canManageInventory(user)) throw refuse();
   const move = STOCK_MOVES.find(m => m.id === code);
   if (!move) throw new Error("Choose what happened.");
   const n = whole(qty), who = text(d.who, 80), activity = text(d.activity, 120), note = text(d.note, 200);
-  if ((code === "given" || code === "used") && !who && !activity) throw new Error("Please type the name, or the activity.");
+  if ((code === "given" || code === "used") && !who && !activity) throw new Error("Please type the name, or the location.");
   await change(item.id, cur => {
     if (cur.kind !== "stock") throw new Error("This item is not a stock item.");
     const left = (cur.qty || 0) + move.sign * n;
@@ -91,7 +92,7 @@ export async function stockMove(item, code, qty, d, user) {
 export async function borrowTool(item, qty, d, user) {
   if (!canManageInventory(user)) throw refuse();
   const n = whole(qty), who = text(d.who, 80), activity = text(d.activity, 120), note = text(d.note, 200);
-  if (!who && !activity) throw new Error("Please type who is borrowing it, or the activity.");
+  if (!who && !activity) throw new Error("Please type who is borrowing it, or the location.");
   await change(item.id, cur => {
     if (cur.kind !== "tool") throw new Error("This item is not a tool.");
     const free = (cur.total || 0) - outOf(cur);
@@ -128,7 +129,7 @@ export async function deleteItem(item, user) {
   await deleteDoc(doc(db, "inventoryItems", item.id));
 }
 
-// ---------- trucks ----------
+// ---------- vehicles (saved in the "trucks" collection) ----------
 const plateId = plate => plate.toUpperCase().replace(/[^A-Z0-9]+/g, "");
 export async function addTruck({ plate, name, driver, status, note }, user) {
   if (!canManageInventory(user)) throw refuse();
@@ -137,7 +138,7 @@ export async function addTruck({ plate, name, driver, status, note }, user) {
   const st = TRUCK_STATUS.includes(status) ? status : TRUCK_STATUS[0], t = now(), id = plateId(p);
   const ref = doc(db, "trucks", id);
   await runTransaction(db, async tx => {
-    if ((await tx.get(ref)).exists()) throw new Error("A truck with this plate number is already listed.");
+    if ((await tx.get(ref)).exists()) throw new Error("A vehicle with this plate number is already listed.");
     tx.set(ref, {
       plate: p, name: text(name, 80), driver: text(driver, 80), status: st, note: text(note, 200),
       createdBy: user.name, createdAt: t, updatedBy: user.name, updatedAt: t,
@@ -152,8 +153,8 @@ export async function updateTruck(truck, { name, driver, status, note }, user) {
   const ref = doc(db, "trucks", truck.id);
   await runTransaction(db, async tx => {
     const snap = await tx.get(ref);
-    if (!snap.exists()) throw new Error("This truck no longer exists.");
-    const cur = snap.data(), labels = { name: "Truck", driver: "Driver", status: "Status", note: "Note" }, diffs = [];
+    if (!snap.exists()) throw new Error("This vehicle no longer exists.");
+    const cur = snap.data(), labels = { name: "Vehicle", driver: "Driver", status: "Status", note: "Note" }, diffs = [];
     for (const k of Object.keys(next)) if ((cur[k] || "") !== next[k]) diffs.push(labels[k] + ": " + (cur[k] || "(none)") + " \u2192 " + (next[k] || "(none)"));
     if (!diffs.length) throw new Error("Nothing was changed.");
     const t = now();

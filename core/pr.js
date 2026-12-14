@@ -2,10 +2,11 @@
 // A reimbursement works exactly like a PR. The only difference is the `type` field on the record.
 import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { parseAmount } from "./payroll.js";
 
 // The offices a PR passes through, in order. Edit this one list to rename or reorder them.
 export const START = "MENRO", DONE = "Completed";
-export const OFFICES = [START, "OMPDC", "Municipal Accountant", "Budget Office", "Treasury Office", "Admin Office", "Mayor's Office", DONE];
+export const OFFICES = [START, "OMPDC", "Municipal Accountant", "Budget Office", "Treasury Office", "Admin Office", "GSO", "Mayor's Office", DONE];
 export const MAX_PR_PHOTOS = 5;
 export const prImgCache = new Map();               // prId -> [{n, data}]
 
@@ -18,6 +19,11 @@ const refuse = () => Object.assign(new Error("Your account is not allowed to do 
 const hist = p => (Array.isArray(p.history) ? p.history : []);
 export const canUpdatePR = u => u.role === "menro" || u.role === "pr";
 
+// the amount is optional: blank means "not set yet" (null). Older records have no amount at all.
+const cleanAmount = v => (v === "" || v === null || v === undefined) ? null : parseAmount(v);
+const peso = n => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(n);
+export const moneyOf = p => (p && p.amount !== null && p.amount !== undefined && p.amount !== "") ? peso(Number(p.amount)) : "—";
+
 export function watchPRs(ok, fail) {
   return onSnapshot(collection(db, "purchaseRequests"), s => {
     const l = s.docs.map(d => ({ ...d.data(), id: d.id }));
@@ -26,12 +32,23 @@ export function watchPRs(ok, fail) {
   }, fail || console.error);
 }
 // prNo is the AIP Code (the field keeps its old name so older records still work).
-export async function createPR({ title, prNo, type }, user) {
+export async function createPR({ title, prNo, type, amount }, user) {
   if (user.role !== "menro") throw refuse();
   const now = new Date().toISOString(), id = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
-  await setDoc(doc(db, "purchaseRequests", id), { title, prNo: prNo || "", type: TYPES.includes(type) ? type : "PR", office: START, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now,
+  await setDoc(doc(db, "purchaseRequests", id), { title, prNo: prNo || "", type: TYPES.includes(type) ? type : "PR", amount: cleanAmount(amount), office: START, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now,
     history: [{ at: now, by: user.name, type: "Created", from: "", to: START, note: "" }] });
   return id;
+}
+// Sir JC only: set or change the amount. It is written in the history too.
+export async function updateAmount(pr, amount, user) {
+  if (user.role !== "menro") throw refuse();
+  const next = cleanAmount(amount);
+  if (next === (pr.amount ?? null)) throw new Error("The amount is the same.");
+  const now = new Date().toISOString();
+  await updateDoc(doc(db, "purchaseRequests", pr.id), {
+    amount: next, updatedBy: user.name, updatedAt: now,
+    history: [...hist(pr), { at: now, by: user.name, type: "Amount", from: "", to: "", note: "Amount: " + moneyOf(pr) + " \u2192 " + (next === null ? "—" : peso(next)) }]
+  });
 }
 // Moves the PR to another office, or just adds a note when the office stays the same.
 export async function updatePR(pr, to, note, user) {

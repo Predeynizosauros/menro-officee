@@ -1,4 +1,4 @@
-// extras/inventory.js - the Inventory page (Jayson and Sir JC): seedlings and supplies, tools that are borrowed, and trucks.
+// extras/inventory.js - the Inventory page (Jayson and Sir JC): seedlings and supplies, tools that are borrowed, and vehicles.
 import { esc, fmtWhen, page } from "../core/ui.js";
 import { errText } from "../core/images.js";
 import {
@@ -24,20 +24,20 @@ function render(sec, ctx) {
 
   const stock = items.filter(i => i.kind === "stock"), tools = items.filter(i => i.kind === "tool");
   const chip = (id, label, n) => `<button type="button" class="chip${st.tab === id ? " on" : ""}" data-tab="${id}">${label}<b>${n}</b></button>`;
-  const newLabel = { stock: "+ New seedling / supply item", tools: "+ New tool", trucks: "+ New truck" }[st.tab];
+  const newLabel = { stock: "+ New seedling / supply item", tools: "+ New tool", trucks: "+ New vehicle" }[st.tab];
 
   let table = "";
   if (st.tab === "stock") table = stock.length ? `<div class="tablewrap"><table><thead><tr><th>Item</th><th>On hand</th><th>Last updated</th></tr></thead><tbody>` +
     stock.map(i => `<tr class="click" data-item="${esc(i.id)}"><td>${esc(i.name)}</td><td><b>${num(i.qty)}</b> ${esc(i.unit)}</td><td>${fmtWhen(i.updatedAt)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No items yet. Add seedlings or supplies with the button above.</p>';
   if (st.tab === "tools") table = tools.length ? `<div class="tablewrap"><table><thead><tr><th>Tool</th><th>Available</th><th>Borrowed</th><th>Total</th></tr></thead><tbody>` +
     tools.map(i => `<tr class="click" data-item="${esc(i.id)}"><td>${esc(i.name)}</td><td><b>${num(onHand(i))}</b></td><td>${outOf(i) ? `<span class="tag">${num(outOf(i))} out</span>` : "-"}</td><td>${num(i.total)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No tools yet. Add a tool, like a pala, with the button above.</p>';
-  if (st.tab === "trucks") table = trucks.length ? `<div class="tablewrap"><table><thead><tr><th>Plate no.</th><th>Truck</th><th>Driver</th><th>Status</th></tr></thead><tbody>` +
-    trucks.map(t => `<tr class="click" data-truck="${esc(t.id)}"><td><b>${esc(t.plate)}</b></td><td>${esc(t.name) || "-"}</td><td>${esc(t.driver) || "-"}</td><td><span class="tag${t.status === "Under repair" ? " late" : ""}">${esc(t.status)}</span></td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No trucks yet.</p>';
+  if (st.tab === "trucks") table = trucks.length ? `<div class="tablewrap"><table><thead><tr><th>Plate no.</th><th>Vehicle</th><th>Driver</th><th>Status</th></tr></thead><tbody>` +
+    trucks.map(t => `<tr class="click" data-truck="${esc(t.id)}"><td><b>${esc(t.plate)}</b></td><td>${esc(t.name) || "-"}</td><td>${esc(t.driver) || "-"}</td><td><span class="tag${t.status === "Under repair" ? " late" : ""}">${esc(t.status)}</span></td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No vehicles yet.</p>';
 
-  page(sec, "Inventory", "Seedlings and supplies count down by themselves. Tools show who borrowed them. Trucks show the plate number and the driver.",
+  page(sec, "Inventory", "Seedlings and supplies count down by themselves. Tools show who borrowed them. Vehicles show the plate number and the driver.",
     `${can ? `<div style="margin:-8px 0 16px"><button type="button" class="btn" id="invNew">${newLabel}</button></div>` : ""}
      <div id="invFormBox"></div>
-     <div class="chips">${chip("stock", "Seedlings &amp; supplies", stock.length)}${chip("tools", "Tools", tools.length)}${chip("trucks", "Trucks", trucks.length)}</div>
+     <div class="chips">${chip("stock", "Seedlings &amp; supplies", stock.length)}${chip("tools", "Tools", tools.length)}${chip("trucks", "Vehicles", trucks.length)}</div>
      <div class="card">${table}</div>`);
 
   // the "new ..." form
@@ -47,11 +47,11 @@ function render(sec, ctx) {
     const fields = {
       stock: `<label>Item name<input name="name" maxlength="80" placeholder="e.g. Mangrove seedlings" required></label>
         <label>Unit<input name="unit" maxlength="30" placeholder="e.g. seedlings, sacks, pcs"></label>
-        <label>Starting quantity<input name="amount" type="number" min="0" step="1" value="0" required></label>`,
+        <label>Total<input name="amount" type="number" min="0" step="1" value="0" required></label>`,
       tools: `<label>Tool name<input name="name" maxlength="80" placeholder="e.g. Pala" required></label>
-        <label>How many do we have?<input name="amount" type="number" min="0" step="1" value="1" required></label>`,
+        <label>Total<input name="amount" type="number" min="0" step="1" value="1" required></label>`,
       trucks: `<label>Plate number<input name="plate" maxlength="20" placeholder="e.g. ABC 1234" required></label>
-        <label>Truck (optional)<input name="name" maxlength="80" placeholder="e.g. Dump truck"></label>
+        <label>Vehicle (optional)<input name="name" maxlength="80" placeholder="e.g. Dump truck"></label>
         <label>Driver<input name="driver" maxlength="80"></label>
         <label>Status<select name="status">${TRUCK_STATUS.map(s => `<option>${esc(s)}</option>`).join("")}</select></label>
         <label>Note (optional)<input name="note" maxlength="200"></label>`
@@ -108,19 +108,19 @@ function itemDetail(sec, ctx, item, again) {
         <label>What happened<select name="type">${STOCK_MOVES.map(m => `<option value="${m.id}">${esc(m.label)}</option>`).join("")}</select></label>
         <label>How many<input name="qty" type="number" min="1" step="1" required></label>
         <label>Name (who asked for it)<input name="who" maxlength="80"></label>
-        <label>Activity<input name="activity" maxlength="120"></label>
+        <label>Location<input name="activity" maxlength="120"></label>
         <label>Note (optional)<input name="note" maxlength="200"></label></div>
         <div class="tp-actions" style="justify-content:flex-start"><button class="btn" type="submit">Save</button></div></form>` : ""}
       <p class="note" id="invMsg" role="status"></p></div>`;
   } else {
     const out = Array.isArray(item.out) ? item.out : [];
     body = `<div class="card"><h3>Available: <b>${num(onHand(item))}</b> of ${num(item.total)}</h3>
-      ${out.length ? `<div class="tablewrap"><table><thead><tr><th>Borrowed</th><th>Who</th><th>Activity</th><th>Since</th>${can ? "<th></th>" : ""}</tr></thead><tbody>` +
+      ${out.length ? `<div class="tablewrap"><table><thead><tr><th>Borrowed</th><th>Who</th><th>Location</th><th>Since</th>${can ? "<th></th>" : ""}</tr></thead><tbody>` +
         out.map(o => `<tr><td><b>${num(o.qty)}</b></td><td>${esc(o.who) || "-"}</td><td>${esc(o.activity) || "-"}</td><td>${fmtWhen(o.at)}</td>${can ? `<td><button type="button" class="tk-act" data-ret="${esc(o.id)}">Returned</button> <button type="button" class="tk-act" data-lost="${esc(o.id)}">Lost / broken</button></td>` : ""}</tr>`).join("") + `</tbody></table></div>` : '<p class="note">Nothing is borrowed right now.</p>'}
       ${can ? `<h3 style="margin-top:16px">Someone is borrowing it</h3><form id="invBorrow" autocomplete="off"><div class="formrow">
         <label>How many<input name="qty" type="number" min="1" step="1" required value="1"></label>
         <label>Name (who is borrowing)<input name="who" maxlength="80"></label>
-        <label>Activity<input name="activity" maxlength="120"></label>
+        <label>Location<input name="activity" maxlength="120"></label>
         <label>Note (optional)<input name="note" maxlength="200"></label></div>
         <div class="tp-actions" style="justify-content:flex-start"><button class="btn" type="submit">Save</button></div></form>
         <h3 style="margin-top:16px">We got more of this tool</h3><form id="invUnits" autocomplete="off"><div class="formrow">
@@ -155,21 +155,21 @@ function itemDetail(sec, ctx, item, again) {
 function truckDetail(sec, ctx, truck, again) {
   const { user } = ctx, can = canManageInventory(user), isJC = user.role === "menro";
   const hist = [...(Array.isArray(truck.history) ? truck.history : [])].reverse().map(h => `<li><b>${esc(h.type)}</b>${h.note ? `<p>${esc(h.note)}</p>` : ""}<small>${fmtWhen(h.at)} - ${esc(h.by)}</small></li>`).join("") || '<li class="empty">No history yet.</li>';
-  sec.innerHTML = `<div class="tk-head"><div><h2>${esc(truck.plate)}</h2><p class="tk-sub">${esc(truck.name) || "Truck"}</p></div><button type="button" class="btn alt" id="invBack">&larr; Back</button></div>
+  sec.innerHTML = `<div class="tk-head"><div><h2>${esc(truck.plate)}</h2><p class="tk-sub">${esc(truck.name) || "Vehicle"}</p></div><button type="button" class="btn alt" id="invBack">&larr; Back</button></div>
     <div class="card"><h3>Driver: ${esc(truck.driver) || "(none yet)"}</h3>
       ${can ? `<form id="invTruck" autocomplete="off"><div class="formrow">
-        <label>Truck<input name="name" maxlength="80" value="${esc(truck.name || "")}"></label>
+        <label>Vehicle<input name="name" maxlength="80" value="${esc(truck.name || "")}"></label>
         <label>Driver<input name="driver" maxlength="80" value="${esc(truck.driver || "")}"></label>
         <label>Status<select name="status">${TRUCK_STATUS.map(s => `<option${s === truck.status ? " selected" : ""}>${esc(s)}</option>`).join("")}</select></label>
         <label>Note (optional)<input name="note" maxlength="200" value="${esc(truck.note || "")}"></label></div>
         <div class="tp-actions" style="justify-content:flex-start"><button class="btn" type="submit">Save changes</button></div></form>`
         : `<p class="note">Status: ${esc(truck.status)}${truck.note ? " &middot; " + esc(truck.note) : ""}</p>`}
       <p class="note" id="invMsg" role="status"></p></div>
-    <div class="card"><h3>History</h3><ul class="hist">${hist}</ul>${isJC ? '<div style="margin-top:14px"><button type="button" class="btn alt lw-danger" id="invDel">Delete this truck</button></div>' : ""}</div>`;
+    <div class="card"><h3>History</h3><ul class="hist">${hist}</ul>${isJC ? '<div style="margin-top:14px"><button type="button" class="btn alt lw-danger" id="invDel">Delete this vehicle</button></div>' : ""}</div>`;
   const q = s => sec.querySelector(s), msg = q("#invMsg");
   q("#invBack").onclick = () => { st.open = null; again(); };
   if (q("#invDel")) q("#invDel").onclick = async () => {
-    if (!confirm("Delete truck " + truck.plate + " and its history? This cannot be undone.")) return;
+    if (!confirm("Delete vehicle " + truck.plate + " and its history? This cannot be undone.")) return;
     try { await deleteTruck(truck, user); st.open = null; again(); } catch (err) { msg.textContent = say(err); }
   };
   const f = q("#invTruck");
