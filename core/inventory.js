@@ -1,6 +1,7 @@
 // core/inventory.js - inventory monitoring for Jayson and Sir JC.
 //  * "stock" items (seedlings, supplies): a number that goes down by itself every time something is given, used or lost.
 //  * "tool" items (pala and other equipment): borrowed and returned, so we always know how many are out and who has them.
+//    Each tool also has a place where it is kept (Office, Landfill 1, ...).
 //  * vehicles: plate number, driver and status, with a history of every change.
 import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, setDoc, deleteDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
@@ -21,6 +22,8 @@ export const STOCK_MOVES = [
   { id: "dead", label: "Died / damaged / lost", sign: -1 }
 ];
 export const TRUCK_STATUS = ["Available", "In use", "Under repair"];
+// The places a tool can be kept. Edit this one list to add or rename places ("Other" is always there on the form).
+export const TOOL_PLACES = ["Office", "Landfill 1", "Landfill 2", "Nursery", "Warehouse"];
 
 // Tools: total owned minus what is out. Stock: the saved count.
 export const outOf = item => arr(item.out).reduce((sum, o) => sum + (o.qty || 0), 0);
@@ -42,20 +45,22 @@ export function watchTrucks(ok, fail) {
 }
 
 // ---------- items ----------
-export async function addItem({ name, kind, unit, amount }, user) {
+export async function addItem({ name, kind, unit, amount, place }, user) {
   if (!canManageInventory(user)) throw refuse();
   const title = text(name, 80);
   if (!title) throw new Error("Please type the name of the item.");
   if (!["tool", "stock"].includes(kind)) throw new Error("Unknown kind of item.");
   const start = Number(amount === "" || amount === undefined ? 0 : amount);
   if (!Number.isInteger(start) || start < 0) throw new Error("Enter a whole number (0 or more).");
+  const where = kind === "tool" ? text(place, 60) : "";
+  if (kind === "tool" && !where) throw new Error("Please type where the tool is kept.");
   const t = now(), id = newId();
   const base = {
     name: title, kind, unit: text(unit, 30) || "pcs",
     createdBy: user.name, createdAt: t, updatedBy: user.name, updatedAt: t,
-    log: [{ at: t, by: user.name, type: "Created", code: "created", qty: start, who: "", activity: "", note: "" }]
+    log: [{ at: t, by: user.name, type: "Created", code: "created", qty: start, who: "", activity: "", note: where ? "Kept at: " + where : "" }]
   };
-  await setDoc(doc(db, "inventoryItems", id), kind === "tool" ? { ...base, total: start, out: [] } : { ...base, qty: start });
+  await setDoc(doc(db, "inventoryItems", id), kind === "tool" ? { ...base, total: start, out: [], place: where } : { ...base, qty: start });
   return id;
 }
 
@@ -123,6 +128,17 @@ export async function addUnits(item, qty, note, user) {
   if (!canManageInventory(user)) throw refuse();
   const n = whole(qty);
   await change(item.id, cur => ({ total: (cur.total || 0) + n, log: [...arr(cur.log), entry(user, { type: "Added units", code: "units", qty: n, note: text(note, 200) })] }), user);
+}
+// Tools: change the place where the tool is kept. It is written in the history.
+export async function setPlace(item, place, user) {
+  if (!canManageInventory(user)) throw refuse();
+  const next = text(place, 60);
+  await change(item.id, cur => {
+    if (cur.kind !== "tool") throw new Error("This item is not a tool.");
+    const before = text(cur.place, 60);
+    if (next === before) throw new Error("Nothing was changed.");
+    return { place: next, log: [...arr(cur.log), entry(user, { type: "Moved", code: "place", qty: 0, note: "Kept at: " + (before || "(not set)") + " \u2192 " + (next || "(not set)") })] };
+  }, user);
 }
 export async function deleteItem(item, user) {
   if (user.role !== "menro") throw refuse();

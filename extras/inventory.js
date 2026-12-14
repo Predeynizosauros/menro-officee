@@ -2,14 +2,22 @@
 import { esc, fmtWhen, page } from "../core/ui.js";
 import { errText } from "../core/images.js";
 import {
-  canManageInventory, onHand, outOf, STOCK_MOVES, TRUCK_STATUS,
-  addItem, stockMove, borrowTool, returnTool, addUnits, deleteItem, addTruck, updateTruck, deleteTruck
+  canManageInventory, onHand, outOf, STOCK_MOVES, TRUCK_STATUS, TOOL_PLACES,
+  addItem, stockMove, borrowTool, returnTool, addUnits, setPlace, deleteItem, addTruck, updateTruck, deleteTruck
 } from "../core/inventory.js";
 
 const st = { tab: "stock", open: null, form: false };
 const num = n => new Intl.NumberFormat("en-PH").format(n || 0);
 const say = err => (err && err.code ? errText(err) : (err && err.message) || "Could not save.");
 const blur = () => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); };   // lets the page refresh after saving
+
+// "Kept at" for tools: just type it. The list under the box only gives suggestions
+// (the places in TOOL_PLACES and the places other tools already use).
+const placeFields = (cur, items, required) => {
+  const names = [...new Set([...TOOL_PLACES, ...items.filter(i => i.kind === "tool").map(i => String(i.place || "").trim())].filter(Boolean))];
+  return `<input name="place" list="placeList" maxlength="60" placeholder="e.g. Office"${required ? " required" : ""} value="${esc(cur || "")}"><datalist id="placeList">${names.map(p => `<option value="${esc(p)}"></option>`).join("")}</datalist>`;
+};
+const placeValue = f => f.elements.namedItem("place").value;
 
 function render(sec, ctx) {
   sec.dataset.inv = "1";
@@ -29,12 +37,12 @@ function render(sec, ctx) {
   let table = "";
   if (st.tab === "stock") table = stock.length ? `<div class="tablewrap"><table><thead><tr><th>Item</th><th>On hand</th><th>Last updated</th></tr></thead><tbody>` +
     stock.map(i => `<tr class="click" data-item="${esc(i.id)}"><td>${esc(i.name)}</td><td><b>${num(i.qty)}</b> ${esc(i.unit)}</td><td>${fmtWhen(i.updatedAt)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No items yet. Add seedlings or supplies with the button above.</p>';
-  if (st.tab === "tools") table = tools.length ? `<div class="tablewrap"><table><thead><tr><th>Tool</th><th>Available</th><th>Borrowed</th><th>Total</th></tr></thead><tbody>` +
-    tools.map(i => `<tr class="click" data-item="${esc(i.id)}"><td>${esc(i.name)}</td><td><b>${num(onHand(i))}</b></td><td>${outOf(i) ? `<span class="tag">${num(outOf(i))} out</span>` : "-"}</td><td>${num(i.total)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No tools yet. Add a tool, like a pala, with the button above.</p>';
+  if (st.tab === "tools") table = tools.length ? `<div class="tablewrap"><table><thead><tr><th>Tool</th><th>Kept at</th><th>Available</th><th>Borrowed</th><th>Total</th></tr></thead><tbody>` +
+    tools.map(i => `<tr class="click" data-item="${esc(i.id)}"><td>${esc(i.name)}</td><td>${esc(i.place) || "-"}</td><td><b>${num(onHand(i))}</b></td><td>${outOf(i) ? `<span class="tag">${num(outOf(i))} out</span>` : "-"}</td><td>${num(i.total)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No tools yet. Add a tool, like a pala, with the button above.</p>';
   if (st.tab === "trucks") table = trucks.length ? `<div class="tablewrap"><table><thead><tr><th>Plate no.</th><th>Vehicle</th><th>Driver</th><th>Status</th></tr></thead><tbody>` +
     trucks.map(t => `<tr class="click" data-truck="${esc(t.id)}"><td><b>${esc(t.plate)}</b></td><td>${esc(t.name) || "-"}</td><td>${esc(t.driver) || "-"}</td><td><span class="tag${t.status === "Under repair" ? " late" : ""}">${esc(t.status)}</span></td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">No vehicles yet.</p>';
 
-  page(sec, "Inventory", "Seedlings and supplies count down by themselves. Tools show who borrowed them. Vehicles show the plate number and the driver.",
+  page(sec, "Inventory", "Seedlings and supplies count down by themselves. Tools show where they are kept and who borrowed them. Vehicles show the plate number and the driver.",
     `${can ? `<div style="margin:-8px 0 16px"><button type="button" class="btn" id="invNew">${newLabel}</button></div>` : ""}
      <div id="invFormBox"></div>
      <div class="chips">${chip("stock", "Seedlings &amp; supplies", stock.length)}${chip("tools", "Tools", tools.length)}${chip("trucks", "Vehicles", trucks.length)}</div>
@@ -49,7 +57,8 @@ function render(sec, ctx) {
         <label>Unit<input name="unit" maxlength="30" placeholder="e.g. seedlings, sacks, pcs"></label>
         <label>Total<input name="amount" type="number" min="0" step="1" value="0" required></label>`,
       tools: `<label>Tool name<input name="name" maxlength="80" placeholder="e.g. Pala" required></label>
-        <label>Total<input name="amount" type="number" min="0" step="1" value="1" required></label>`,
+        <label>Total<input name="amount" type="number" min="0" step="1" value="1" required></label>
+        <label>Kept at${placeFields("", items, true)}</label>`,
       trucks: `<label>Plate number<input name="plate" maxlength="20" placeholder="e.g. ABC 1234" required></label>
         <label>Vehicle (optional)<input name="name" maxlength="80" placeholder="e.g. Dump truck"></label>
         <label>Driver<input name="driver" maxlength="80"></label>
@@ -67,7 +76,7 @@ function render(sec, ctx) {
       const btn = f.querySelector('button[type="submit"]'); btn.disabled = true;
       try {
         if (st.tab === "trucks") st.open = await addTruck({ plate: f.plate.value, name: f.elements.name.value, driver: f.driver.value, status: f.status.value, note: f.note.value }, user);
-        else st.open = await addItem({ name: f.elements.name.value, kind: st.tab === "tools" ? "tool" : "stock", unit: f.unit ? f.unit.value : "", amount: f.amount.value }, user);
+        else st.open = await addItem({ name: f.elements.name.value, kind: st.tab === "tools" ? "tool" : "stock", unit: f.unit ? f.unit.value : "", amount: f.amount.value, place: st.tab === "tools" ? placeValue(f) : "" }, user);
         st.form = false; again();
       } catch (err) { msg.textContent = say(err); btn.disabled = false; }
     };
@@ -115,8 +124,11 @@ function itemDetail(sec, ctx, item, again) {
   } else {
     const out = Array.isArray(item.out) ? item.out : [];
     body = `<div class="card"><h3>Available: <b>${num(onHand(item))}</b> of ${num(item.total)}</h3>
-      ${out.length ? `<div class="tablewrap"><table><thead><tr><th>Borrowed</th><th>Who</th><th>Location</th><th>Since</th>${can ? "<th></th>" : ""}</tr></thead><tbody>` +
-        out.map(o => `<tr><td><b>${num(o.qty)}</b></td><td>${esc(o.who) || "-"}</td><td>${esc(o.activity) || "-"}</td><td>${fmtWhen(o.at)}</td>${can ? `<td><button type="button" class="tk-act" data-ret="${esc(o.id)}">Returned</button> <button type="button" class="tk-act" data-lost="${esc(o.id)}">Lost / broken</button></td>` : ""}</tr>`).join("") + `</tbody></table></div>` : '<p class="note">Nothing is borrowed right now.</p>'}
+      <p class="note" style="margin:6px 0 10px">Kept at: <b>${esc(item.place) || "not set"}</b></p>
+      ${can ? `<form id="invPlace" autocomplete="off"><div class="formrow"><label>Change where it is kept${placeFields(item.place || "", ctx.inventory || [], false)}</label></div>
+        <div class="tp-actions" style="justify-content:flex-start"><button class="btn alt" type="submit">Save place</button></div></form>` : ""}
+      ${out.length ? `<div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>Borrowed</th><th>Who</th><th>Location</th><th>Since</th>${can ? "<th></th>" : ""}</tr></thead><tbody>` +
+        out.map(o => `<tr><td><b>${num(o.qty)}</b></td><td>${esc(o.who) || "-"}</td><td>${esc(o.activity) || "-"}</td><td>${fmtWhen(o.at)}</td>${can ? `<td><button type="button" class="tk-act" data-ret="${esc(o.id)}">Returned</button> <button type="button" class="tk-act" data-lost="${esc(o.id)}">Lost / broken</button></td>` : ""}</tr>`).join("") + `</tbody></table></div>` : '<p class="note" style="margin-top:12px">Nothing is borrowed right now.</p>'}
       ${can ? `<h3 style="margin-top:16px">Someone is borrowing it</h3><form id="invBorrow" autocomplete="off"><div class="formrow">
         <label>How many<input name="qty" type="number" min="1" step="1" required value="1"></label>
         <label>Name (who is borrowing)<input name="who" maxlength="80"></label>
@@ -140,6 +152,8 @@ function itemDetail(sec, ctx, item, again) {
   };
   const move = q("#invMove");
   if (move) move.onsubmit = e => { e.preventDefault(); run(() => stockMove(item, move.type.value, move.qty.value, { who: move.who.value, activity: move.activity.value, note: move.note.value }, user), move.querySelector("button")); };
+  const place = q("#invPlace");
+  if (place) place.onsubmit = e => { e.preventDefault(); run(() => setPlace(item, placeValue(place), user), place.querySelector("button")); };
   const borrow = q("#invBorrow");
   if (borrow) borrow.onsubmit = e => { e.preventDefault(); run(() => borrowTool(item, borrow.qty.value, { who: borrow.who.value, activity: borrow.activity.value, note: borrow.note.value }, user), borrow.querySelector("button")); };
   const units = q("#invUnits");

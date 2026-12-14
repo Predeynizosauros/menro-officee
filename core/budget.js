@@ -11,7 +11,7 @@ import { parseAmount } from "./payroll.js";
 export const BUDGET_FUNDS = [
   { id: "general", label: "General fund" },
   { id: "df", label: "20% Development Fund" },
-  { id: "trust", label: "TRUST FUND (5%)" }
+  { id: "trust", label: "CALAMITY FUND (5%)" }
 ];
 
 // Starting lines, taken from the BUDGET 2026 and 20% DF sheets of the Excel file.
@@ -168,7 +168,7 @@ export async function removeUsedEntry(line, entryId, user) {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error("This budget line no longer exists.");
     const cur = snap.data(), list = entriesOf(cur), e = list.find(x => x.id === entryId);
-    if (!e) throw new Error("This entry was already removed.");
+        if (e.prId) throw new Error("This entry comes from a PR. Remove the charge in the PR page.");
     tx.update(ref, {
       breakdown: list.filter(x => x.id !== entryId),
       used: Math.max(0, round2(usedOf(cur) - (Number(e.amount) || 0))),

@@ -9,6 +9,9 @@ const ROWS = [{ k: "ecc", t: "ECC", p: 1 }, { k: "cnc", t: "CNC", p: 1 }, { k: "
 const PAGES = { a4: "210mm 297mm", short: "215.9mm 279.4mm", long: "215.9mm 355.6mm" };
 let cur = null;                                            // the document being edited
 
+// the year printed after the MIE No.: what was typed, else the year of the inspection date, else this year
+const yearOf = d => String(d.year || "").trim() || (d.dinsp ? String(d.dinsp).slice(0, 4) : String(new Date().getFullYear()));
+
 // New form: the first "PREPARED by:" name is whoever is creating it.
 const startSigs = user => { const s = defaultSigs("inspection"), p = s[0] && s[0].people[0]; if (p && !String(p.name || "").trim()) p.name = user.name; return s; };
 // stage / note = where the letter is in the review flow (see core/documents.js). "" = not saved yet, or saved before the flow existed.
@@ -56,7 +59,9 @@ function render(sec, { user, letters, go }) {
     <div class="formrow"><label>Paper size<select data-k="paper">${opt("a4", "paper")}A4</option>${opt("short", "paper")}Short (8.5 x 11 in)</option>${opt("long", "paper", "long")}Long (8.5 x 14 in)</option></select></label>
       <label>Text size<select data-k="text">${opt("s", "text")}Small</option>${opt("m", "text", "m")}Normal</option>${opt("l", "text")}Large</option></select></label></div>
     <h3>Establishment</h3>
-    <div class="formrow">${inp("mie", "MIE No.")}${inp("dinsp", "Date inspected", "date")}</div>
+    <div class="formrow">${inp("mie", "MIE No.")}
+      <label class="fl1">MIE year (leave empty for automatic)<input data-k="year" maxlength="4" inputmode="numeric" placeholder="auto" value="${v("year")}"></label>
+      ${inp("dinsp", "Date inspected", "date")}</div>
     ${inp("estab", "Name of establishment")}${inp("nature", "Nature of business")}${inp("addr", "Address")}${inp("owner", "Name of owner / PCO")}
     <div class="formrow">${inp("bpno", "Business permit no.")}${inp("contact", "Contact number")}</div>
     <h3>Compliance checklist</h3>
@@ -97,7 +102,7 @@ function render(sec, { user, letters, go }) {
     if (!pg) { pg = document.createElement("style"); pg.id = "pg"; document.head.appendChild(pg); }
     pg.textContent = "@page{size:" + (PAGES[pp] || PAGES.a4) + ";margin:12mm}";
     ["mie", "estab", "nature", "bpno", "addr", "owner", "contact"].forEach(k => { q("#o_" + k).textContent = fv(k); });
-    q("#o_yr").textContent = " - " + new Date().getFullYear();
+    q("#o_yr").textContent = " - " + yearOf(d);
     q("#o_dinsp").textContent = d.dinsp ? new Date(d.dinsp + "T00:00").toLocaleDateString("en-PH", { year: "numeric", month: "long", day: "numeric" }) : "";
     const sg = q("#o_sigs"); sg.innerHTML = sigsInspectionHtml(d.sigs);
     sg.style.cssText = SIG_GRID;                                // two signatures per row, aligned; more than two wrap to the next row
@@ -125,6 +130,7 @@ function render(sec, { user, letters, go }) {
   async function save() {
     msg.textContent = "Saving...";
     try {
+      if (!String(d.year || "").trim()) { d.year = yearOf(d); const yi = q('[data-k="year"]'); if (yi) yi.value = d.year; }
       d.photos = metaOf(cur);
       cur.id = await saveDocument({ id: cur.id, kind: "inspection", letterId: cur.letterId, title: (d.estab || "Untitled inspection letter").trim(), data: d }, user);
       if (!cur.stage) cur.stage = "Drafting";                // a brand-new document starts in Drafting (saveDocument sets it)

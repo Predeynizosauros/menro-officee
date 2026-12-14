@@ -5,9 +5,13 @@ import { collection, onSnapshot, doc, runTransaction, setDoc } from "https://www
 export const PAYROLL_GROUPS = ["Landfill 1", "Landfill 2", "Streetsweeper", "Office", "Enforcer"];
 export const PAYROLL_CUTOFFS = [
   { id: "first", label: "1-15" },
-  { id: "second", label: "16-30/31" }
+  { id: "second", label: "16-30/31" },
+  { id: "full", label: "1-30/31" }
 ];
-export const PAYROLL_LOCATIONS = ["MENRO", "HR", "Mayor's Office", "Budget Office"];
+// The offices a batch moves through, in order. "Done" is the last step and is set with the Done button.
+export const PAYROLL_LOCATIONS = ["MENRO", "HR", "Mayor's Office", "Budget Office", "Accounting Office"];
+export const DONE = "Done";
+const ALL_LOCATIONS = [...PAYROLL_LOCATIONS, DONE];
 
 const refuse = () => Object.assign(new Error("Your account is not allowed to do that."), { code: "permission-denied" });
 const canManagePayroll = user => user.role === "payroll";
@@ -94,29 +98,49 @@ export async function createPayroll({ group, month, cutoff, amount }, user) {
 
 export async function updatePayrollAmount(batch, amount, user) {
   if (!canManagePayroll(user)) throw refuse();
+  if (batch.location === DONE) throw new Error("This payroll is done. Reopen it to change the amount.");
   await setDoc(doc(db, "payrollAmounts", batch.id), {
     group: batch.group, month: batch.month, cutoff: batch.cutoff, amount: parseAmount(amount),
     updatedBy: user.name, updatedAt: new Date().toISOString()
   });
 }
 
-export async function updatePayroll(batch, to, user) {
+// Reads the latest copy, checks it, and moves the batch in the same step (one history entry per move).
+async function move(batch, user, pick) {
   if (!canManagePayroll(user)) throw refuse();
-  if (!PAYROLL_LOCATIONS.includes(to)) throw new Error("Choose a valid payroll location.");
-
   const ref = doc(db, "payrollTracking", batch.id);
   await runTransaction(db, async transaction => {
     const snapshot = await transaction.get(ref);
     if (!snapshot.exists()) throw new Error("This payroll batch no longer exists.");
     const current = snapshot.data();
-    if (!PAYROLL_LOCATIONS.includes(current.location)) throw new Error("This payroll batch has an invalid location.");
-    if (current.location === to) throw new Error("Choose a different location.");
-
-    const now = new Date().toISOString();
+    if (!ALL_LOCATIONS.includes(current.location)) throw new Error("This payroll batch has an invalid location.");
     const history = Array.isArray(current.history) ? current.history : [];
+    const to = pick(current, history);
+    if (current.location === to) throw new Error("Choose a different location.");
+    const now = new Date().toISOString();
     transaction.update(ref, {
       location: to, updatedBy: user.name, updatedAt: now,
       history: [...history, { at: now, by: user.name, from: current.location, to }]
     });
   });
 }
+
+// move to another office
+export const updatePayroll = (batch, to, user) => move(batch, user, current => {
+  if (!PAYROLL_LOCATIONS.includes(to)) throw new Error("Choose a valid payroll location.");
+  if (current.location === DONE) throw new Error("This payroll is done. Reopen it first.");
+  return to;
+});
+
+// the Done button
+export const markDone = (batch, user) => move(batch, user, current => {
+  if (current.location === DONE) throw new Error("This payroll is already done.");
+  return DONE;
+});
+
+// undo Done: goes back to the office it was in before
+export const reopenPayroll = (batch, user) => move(batch, user, (current, history) => {
+  if (current.location !== DONE) throw new Error("This payroll is not done.");
+  const last = [...history].reverse().find(h => h.to === DONE);
+  return last && PAYROLL_LOCATIONS.includes(last.from) ? last.from : PAYROLL_LOCATIONS[PAYROLL_LOCATIONS.length - 1];
+});

@@ -8,7 +8,7 @@ export function renderDetail(sec, l, user, close) {
   const fwd = isForwarded(l), archived = l.status === "Archive";
   // Archive is never in the dropdown. Jean uses the "Authorize Archive" button when a letter is Done.
   const stOpts = [...new Set([l.status, ...STATUSES.filter(s => s !== "Archive" && canSetStatus(user.role, l.status, s))])];
-  const showAssign = permit("assign", user.role) && (!archived || user.role === "menro");
+  const showAssign = user.role !== "approval" && permit("assign", user.role) && (!archived || user.role === "menro");
   const holder = l.holder || "Unassigned";
   const holders = ["Unassigned", ...PEOPLE]; if (!holders.includes(holder)) holders.push(holder);
   const sel = (id, list, cur) => `<select id="${id}">${list.map(x => `<option${x === cur ? " selected" : ""}>${esc(x)}</option>`).join("")}</select>`;
@@ -31,7 +31,7 @@ export function renderDetail(sec, l, user, close) {
       <button type="button" class="btn alt" id="dBack">&larr; Back</button></div>
     <div class="card"><dl class="tk-dl">
       ${r("Sender / Office", esc(l.from))}${r("Assignatory / Signatory", esc(l.signatory))}${r("Letter type", esc(l.type))}
-      ${r("Date and time received", fmtWhen(l.receivedAt || l.received))}${r("Reference no.", esc(l.ref))}${r("Assigned to", esc(holder))}
+      ${r("Date and time received", fmtWhen(l.receivedAt || l.received))}${r("Reference no.", esc(l.ref))}${user.role === "approval" ? "" : r("Assigned to", esc(holder))}
       ${r("Registered by", esc(l.createdBy))}${r("Last updated by", esc(l.updatedBy))}${r("Remarks", esc(l.remarks))}
     </dl>
     ${ctl.length ? `<div class="dctl">${ctl.join("")}</div>` : ""}<p class="note" id="dMsg" role="status"></p></div>

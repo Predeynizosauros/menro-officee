@@ -1,13 +1,16 @@
 // extras/pr.js - Purchase requests and reimbursements: list, new PR / new reimbursement (Sir JC), photos and "where is it now" (Sir JC and Sir Zeus).
+// Sir JC also sets the amount and charges it to a budget line.
 // A reimbursement works exactly like a PR. The old "PR number" is now the AIP Code for both.
 import { esc, fmtWhen, page } from "../core/ui.js";
-import { OFFICES, DONE, MAX_PR_PHOTOS, TYPES, typeOf, typeWord, moneyOf, prImgCache, canUpdatePR, createPR, updatePR, updateAmount, deletePR, getPrPhotos, addPrPhoto, deletePrPhoto } from "../core/pr.js";
+import { OFFICES, DONE, MAX_PR_PHOTOS, TYPES, typeOf, typeWord, moneyOf, peso, prImgCache, canUpdatePR, createPR, updatePR, updateAmount, chargePR, unchargePR, deletePR, getPrPhotos, addPrPhoto, deletePrPhoto } from "../core/pr.js";
+import { BUDGET_FUNDS } from "../core/budget.js";
 import { compressImage, errText } from "../core/images.js";
 import { takePhoto } from "../core/camera.js";
 
 // form = "" (closed), "PR" or "Reimbursement" (the new-record form that is open)
 const st = { tab: "active", kind: "all", open: null, form: "" };
 const blur = () => { if (document.activeElement && document.activeElement.blur) document.activeElement.blur(); };   // lets the page refresh after saving
+const thisYear = () => Number(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }).slice(0, 4));
 
 function render(sec, ctx) {
   const again = () => render(sec, ctx);
@@ -23,8 +26,8 @@ function render(sec, ctx) {
     <div class="chips"><button type="button" class="chip${st.tab === "active" ? " on" : ""}" data-tab="active">In progress<b>${base.filter(p => p.office !== DONE).length}</b></button>
       <button type="button" class="chip${st.tab === "done" ? " on" : ""}" data-tab="done">Completed<b>${base.filter(p => p.office === DONE).length}</b></button></div>
     <div class="row"><label style="max-width:240px">Show<select id="prKind"><option value="all"${st.kind === "all" ? " selected" : ""}>PRs and reimbursements</option>${TYPES.map(t => `<option value="${t}"${st.kind === t ? " selected" : ""}>${t === "PR" ? "PRs only" : "Reimbursements only"}</option>`).join("")}</select></label></div>
-    <div class="card">${list.length ? `<div class="tablewrap"><table><thead><tr><th>Request</th><th>Type</th><th>AIP Code</th><th>Amount</th><th>Where it is now</th><th>Last updated</th></tr></thead><tbody>` +
-      list.map(p => `<tr class="click" data-pr="${esc(p.id)}"><td>${esc(p.title)}</td><td>${esc(typeOf(p))}</td><td>${esc(p.prNo) || "—"}</td><td>${esc(moneyOf(p))}</td><td><span class="sb" data-s="pr">${esc(p.office)}</span></td><td>${fmtWhen(p.updatedAt)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">Nothing here yet.</p>'}</div>`);
+    <div class="card">${list.length ? `<div class="tablewrap"><table><thead><tr><th>Request</th><th>Type</th><th>AIP Code</th><th>Amount</th><th>Charged to</th><th>Where it is now</th><th>Last updated</th></tr></thead><tbody>` +
+      list.map(p => `<tr class="click" data-pr="${esc(p.id)}"><td>${esc(p.title)}</td><td>${esc(typeOf(p))}</td><td>${esc(p.prNo) || "—"}</td><td>${esc(moneyOf(p))}</td><td>${p.charge ? esc(p.charge.lineName) : "—"}</td><td><span class="sb" data-s="pr">${esc(p.office)}</span></td><td>${fmtWhen(p.updatedAt)}</td></tr>`).join("") + `</tbody></table></div>` : '<p class="empty">Nothing here yet.</p>'}</div>`);
   const box = sec.querySelector("#prFormBox"), nb = sec.querySelector("#prNew"), rb = sec.querySelector("#reNew");
   const openForm = type => {
     st.form = type;
@@ -55,13 +58,31 @@ function render(sec, ctx) {
 
 function detail(sec, ctx, pr, again) {
   const { user } = ctx, can = canUpdatePR(user), isJC = user.role === "menro";
-  const type = typeOf(pr), word = typeWord(type);
+  const type = typeOf(pr), word = typeWord(type), ch = pr.charge || null;
   const visited = new Set((pr.history || []).flatMap(h => [h.from, h.to]).filter(Boolean)); visited.add(pr.office);
   const hist = [...(pr.history || [])].reverse().map(h => `<li><b>${esc(h.type)}</b>${h.from || h.to ? ` <span>${esc(h.from)} &rarr; ${esc(h.to)}</span>` : ""}${h.note ? `<p>${esc(h.note)}</p>` : ""}<small>${fmtWhen(h.at)} - ${esc(h.by)}</small></li>`).join("");
+
+  // the budget lines Sir JC can charge this to: this year and next year, grouped by fund
+  const lines = ctx.budgetLines || [], yr = thisYear();
+  const years = [...new Set([yr + 1, yr, ch && ch.year].filter(Number.isFinite))].sort((a, b) => b - a);
+  const lineOpts = years.flatMap(y => BUDGET_FUNDS.map(f => {
+    const list = lines.filter(l => l.year === y && l.fund === f.id).sort((a, b) => String(a.name).localeCompare(String(b.name)));
+    return list.length ? `<optgroup label="${esc(y + " - " + f.label)}">${list.map(l => `<option value="${esc(l.id)}"${ch && ch.lineId === l.id ? " selected" : ""}>${esc(l.name)} (left ${esc(peso((Number(l.amount) || 0) - (Number(l.used) || 0)))})</option>`).join("")}</optgroup>` : "";
+  })).join("");
+  const chargeForm = !isJC ? "" : !(Number(pr.amount) > 0)
+    ? '<p class="note">Set the amount first, then you can charge it to a budget line.</p>'
+    : !lineOpts ? '<p class="note">There are no budget lines yet. Set them up in Budget monitoring first.</p>'
+    : `<div class="dctl"><label style="min-width:280px">Budget line<select id="prLine"><option value="">Choose a budget line...</option>${lineOpts}</select></label>
+        <button type="button" class="btn" id="prCharge">${ch ? "Move charge" : "Charge"}</button>${ch ? '<button type="button" class="btn alt" id="prUncharge">Remove charge</button>' : ""}</div>`;
+
   sec.innerHTML = `<div class="tk-head"><div><h2>${esc(pr.title)}</h2><p class="tk-sub">${esc(type)} &middot; ${pr.prNo ? "AIP Code " + esc(pr.prNo) + " &middot; " : ""}Created by ${esc(pr.createdBy)}, ${fmtWhen(pr.createdAt)}</p></div><button type="button" class="btn alt" id="pBack">&larr; Back</button></div>
     <div class="card"><h3>Amount: ${esc(moneyOf(pr))}</h3>
       ${isJC ? `<div class="dctl"><label>Amount in PHP<input id="prAmt" type="number" min="0" step="0.01" value="${esc(pr.amount ?? "")}"></label><button type="button" class="btn" id="prAmtSave">Save amount</button></div>` : ""}
       <p class="note" id="prAmsg" role="status"></p></div>
+    <div class="card"><h3>Charged to budget: ${ch ? esc(ch.lineName) : "not charged yet"}</h3>
+      ${ch ? `<p class="note" style="margin:0 0 8px">${esc(ch.year)} &middot; ${esc(ch.fundLabel)} &middot; ${esc(moneyOf(pr))} is counted in the Used amount of this line.</p>` : ""}
+      ${chargeForm}
+      <p class="note" id="prCmsg" role="status"></p></div>
     <div class="card"><h3>Where it is now: ${esc(pr.office)}</h3>
       <div class="trk">${OFFICES.map(o => `<span class="${o === pr.office ? "c" : visited.has(o) ? "v" : ""}">${esc(o)}</span>`).join("")}</div>
       ${can ? `<div class="dctl"><label>Move to<select id="prOffice">${OFFICES.map(o => `<option${o === pr.office ? " selected" : ""}>${esc(o)}</option>`).join("")}</select></label>
@@ -79,6 +100,18 @@ function detail(sec, ctx, pr, again) {
     blur(); btn.disabled = true; amsg.textContent = "";
     try { await updateAmount(pr, q("#prAmt").value, user); } catch (err) { amsg.textContent = errText(err); btn.disabled = false; }
   };
+  if (q("#prCharge")) q("#prCharge").onclick = async () => {
+    const cmsg = q("#prCmsg"), btn = q("#prCharge"), line = lines.find(l => l.id === q("#prLine").value);
+    if (!line) { cmsg.textContent = "Choose a budget line."; return; }
+    btn.disabled = true; cmsg.textContent = "";
+    try { await chargePR(pr, line, user); } catch (err) { cmsg.textContent = errText(err); btn.disabled = false; }
+  };
+  if (q("#prUncharge")) q("#prUncharge").onclick = async () => {
+    if (!confirm("Remove this charge? The amount comes out of the budget line's Used.")) return;
+    const cmsg = q("#prCmsg"), btn = q("#prUncharge");
+    btn.disabled = true; cmsg.textContent = "";
+    try { await unchargePR(pr, user); } catch (err) { cmsg.textContent = errText(err); btn.disabled = false; }
+  };
   if (q("#prUpdate")) q("#prUpdate").onclick = async () => {
     const to = q("#prOffice").value, note = q("#prNote").value.trim();
     if (to === pr.office && !note) { msg.textContent = "Choose another office, or type a note."; return; }
@@ -86,7 +119,7 @@ function detail(sec, ctx, pr, again) {
     try { await updatePR(pr, to, note, user); } catch (err) { msg.textContent = errText(err); q("#prUpdate").disabled = false; }
   };
   if (q("#prDel")) q("#prDel").onclick = async () => {
-    if (!confirm("Delete this " + word + " and its pages? This cannot be undone.")) return;
+    if (!confirm("Delete this " + word + " and its pages?" + (ch ? " Its charge is also removed from the budget line." : "") + " This cannot be undone.")) return;
     try { await deletePR(pr, user); st.open = null; again(); } catch (err) { msg.textContent = errText(err); }
   };
   const show = list => {
@@ -116,5 +149,5 @@ function detail(sec, ctx, pr, again) {
   if (q("#prCam")) q("#prCam").onclick = async () => { try { const b = await takePhoto(); if (b) addAll([b]); } catch (err) { imsg.textContent = errText(err); } };
 }
 
-// Do not redraw while someone is typing a note or an amount, or filling the new PR / reimbursement form.
-export const prPage = { id: "pr", label: "PRs & reimbursements", render, hold: () => !!st.form || (document.activeElement && (document.activeElement.id === "prNote" || document.activeElement.id === "prAmt")) };
+// Do not redraw while someone is typing a note or an amount, choosing a budget line, or filling the new PR / reimbursement form.
+export const prPage = { id: "pr", label: "PRs & reimbursements", render, hold: () => !!st.form || (document.activeElement && ["prNote", "prAmt", "prLine"].includes(document.activeElement.id)) };

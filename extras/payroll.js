@@ -1,9 +1,9 @@
-// extras/payroll.js - batch-level payroll tracking: location, total amount, and yearly budget per group.
+// extras/payroll.js - batch-level payroll tracking: location, total amount, Done, and yearly budget.
 // No employee names, attendance, or individual pay are recorded.
 import { esc, fmtWhen, page } from "../core/ui.js";
 import {
-  PAYROLL_GROUPS, PAYROLL_CUTOFFS, PAYROLL_LOCATIONS,
-  createPayroll, updatePayroll, updatePayrollAmount, setBudget, budgetSummary
+  PAYROLL_GROUPS, PAYROLL_CUTOFFS, PAYROLL_LOCATIONS, DONE,
+  createPayroll, updatePayroll, updatePayrollAmount, markDone, reopenPayroll, setBudget, budgetSummary
 } from "../core/payroll.js";
 import { errText } from "../core/images.js";
 
@@ -60,7 +60,7 @@ function render(sec, context) {
       <div id="payrollFormBox"></div>
       ${budgetCard(canManage, state.year, years, budgets, amounts)}
       <div class="card">${payrollError ? `<p class="empty">Could not load payroll batches (${esc(payrollError)}).</p>` : list.length ? `<div class="tablewrap"><table><thead><tr><th>Payroll batch</th><th>Amount</th><th>Where it is now</th><th>Last updated</th></tr></thead><tbody>` +
-        list.map(item => `<tr class="click" data-payroll="${esc(item.id)}"><td>${esc(item.group)} &middot; ${esc(monthLabel(item.month))} &middot; ${esc(cutoffLabel(item.cutoff))}</td><td>${esc(money(amountOf(item.id)))}</td><td>${esc(item.location)}</td><td>${fmtWhen(item.updatedAt)}</td></tr>`).join("") +
+        list.map(item => `<tr class="click" data-payroll="${esc(item.id)}"><td>${esc(item.group)} &middot; ${esc(monthLabel(item.month))} &middot; ${esc(cutoffLabel(item.cutoff))}</td><td>${esc(money(amountOf(item.id)))}</td><td>${item.location === DONE ? `<span class="sb" data-s="Done">Done</span>` : esc(item.location)}</td><td>${fmtWhen(item.updatedAt)}</td></tr>`).join("") +
         `</tbody></table></div>` : '<p class="empty">No payroll batches yet.</p>'}</div>`);
 
   // year picker
@@ -134,19 +134,25 @@ function render(sec, context) {
 
 function detail(sec, user, batch, again, amount) {
   const canManage = user.role === "payroll";
+  const isDone = batch.location === DONE;
   const visited = new Set((Array.isArray(batch.history) ? batch.history : []).flatMap(item => [item.from, item.to]).filter(Boolean));
   visited.add(batch.location);
   const history = [...(Array.isArray(batch.history) ? batch.history : [])].reverse()
-    .map(item => `<li><b>${item.from ? "Moved" : "Created"}</b>${item.from ? ` <span>${esc(item.from)} &rarr; ${esc(item.to)}</span>` : ` <span>Started at ${esc(item.to)}</span>`}<small>${fmtWhen(item.at)} - ${esc(item.by)}</small></li>`).join("");
-  sec.innerHTML = `<div class="tk-head"><div><h2>${esc(batch.group)} payroll</h2><p class="tk-sub">${esc(monthLabel(batch.month))} &middot; ${esc(cutoffLabel(batch.cutoff))}</p></div><button type="button" class="btn alt" id="payrollBack">&larr; Back</button></div>
+    .map(item => `<li><b>${item.from ? (item.to === DONE ? "Done" : "Moved") : "Created"}</b>${item.from ? ` <span>${esc(item.from)} &rarr; ${esc(item.to)}</span>` : ` <span>Started at ${esc(item.to)}</span>`}<small>${fmtWhen(item.at)} - ${esc(item.by)}</small></li>`).join("");
+  sec.innerHTML = `<div class="tk-head"><div><h2>${esc(batch.group)} payroll</h2><p class="tk-sub">${esc(monthLabel(batch.month))} &middot; ${esc(cutoffLabel(batch.cutoff))}${isDone ? ' &middot; <span class="sb" data-s="Done">Done</span>' : ""}</p></div><button type="button" class="btn alt" id="payrollBack">&larr; Back</button></div>
     <div class="card"><h3>Total amount: ${esc(money(amount))}</h3>
-      ${canManage ? `<div class="dctl"><label>Change amount (PHP)<input id="payrollAmount" type="number" min="0" step="0.01" value="${esc(amount ?? "")}"></label>
+      ${canManage && !isDone ? `<div class="dctl"><label>Change amount (PHP)<input id="payrollAmount" type="number" min="0" step="0.01" value="${esc(amount ?? "")}"></label>
         <button type="button" class="btn" id="payrollAmountSave">Save amount</button></div>` : ""}
+      ${canManage && isDone ? '<p class="note">This payroll is done. Reopen it to change the amount.</p>' : ""}
       <p class="note" id="payrollAmountMsg" role="status"></p></div>
-    <div class="card"><h3>Where it is now: ${esc(batch.location)}</h3>
-      <div class="trk">${PAYROLL_LOCATIONS.map(location => `<span class="${location === batch.location ? "c" : visited.has(location) ? "v" : ""}">${esc(location)}</span>`).join("")}</div>
-      ${canManage ? `<div class="dctl"><label>Move payroll to<select id="payrollLocation">${PAYROLL_LOCATIONS.map(location => `<option${location === batch.location ? " selected" : ""}>${esc(location)}</option>`).join("")}</select></label>
-        <button type="button" class="btn" id="payrollUpdate">Update location</button></div>` : '<p class="note">View-only. Alan manages payroll batches and location updates.</p>'}
+    <div class="card"><h3>${isDone ? "This payroll is done" : "Where it is now: " + esc(batch.location)}</h3>
+      <div class="trk">${[...PAYROLL_LOCATIONS, DONE].map(location => `<span class="${location === batch.location ? "c" : visited.has(location) ? "v" : ""}">${esc(location)}</span>`).join("")}</div>
+      ${canManage ? (isDone
+        ? `<div class="dctl"><button type="button" class="btn alt" id="payrollReopen">Reopen</button></div>`
+        : `<div class="dctl"><label>Move payroll to<select id="payrollLocation">${PAYROLL_LOCATIONS.map(location => `<option${location === batch.location ? " selected" : ""}>${esc(location)}</option>`).join("")}</select></label>
+          <button type="button" class="btn" id="payrollUpdate">Update location</button>
+          <button type="button" class="btn" id="payrollDone">Mark as done</button></div>`)
+        : '<p class="note">View-only. Alan manages payroll batches and location updates.</p>'}
       <p class="note" id="payrollMsg" role="status"></p></div>
     <div class="card"><h3>Location history</h3><ul class="hist">${history || '<li>No location history.</li>'}</ul></div>`;
   const q = selector => sec.querySelector(selector);
@@ -161,6 +167,20 @@ function detail(sec, user, batch, again, amount) {
     const button = q("#payrollUpdate"), msg = q("#payrollMsg");
     button.disabled = true;
     try { await updatePayroll(batch, q("#payrollLocation").value, user); }
+    catch (error) { msg.textContent = errText(error); button.disabled = false; }
+  };
+  if (q("#payrollDone")) q("#payrollDone").onclick = async () => {
+    if (!confirm("Mark this payroll as done?")) return;
+    const button = q("#payrollDone"), msg = q("#payrollMsg");
+    button.disabled = true;
+    try { await markDone(batch, user); }
+    catch (error) { msg.textContent = errText(error); button.disabled = false; }
+  };
+  if (q("#payrollReopen")) q("#payrollReopen").onclick = async () => {
+    if (!confirm("Reopen this payroll? It goes back to the office it was in before.")) return;
+    const button = q("#payrollReopen"), msg = q("#payrollMsg");
+    button.disabled = true;
+    try { await reopenPayroll(batch, user); }
     catch (error) { msg.textContent = errText(error); button.disabled = false; }
   };
 }

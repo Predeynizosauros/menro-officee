@@ -3,7 +3,7 @@ import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const STATUSES = ["For Review", "For Inspection", "Done", "Archive"];
-export const PEOPLE = ["CJ", "Zeus", "Alan", "Jason", "Sir JC"];
+export const PEOPLE = ["CJ", "Zeus", "Alan", "Jason", "Jean", "Raiza", "Sir JC"];
 
 // Jayson and CJ do the same work, so a letter has to reach the right one.
 // A letter is "mine" when its holder is my name, or when nobody has it yet (Unassigned).

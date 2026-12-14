@@ -14,24 +14,31 @@ const row = html => `<div style="display:flex;flex-wrap:wrap;justify-content:spa
 const MORE = ' style="display:block;margin-top:3mm"', BLOCK = ' style="display:block"';
 
 // ---- printing ----
-// Inspection form: a tidy grid, two signatures per row. In every signature the label is on top, then the name (bold),
-// then the title centered right under the name. Change these three numbers to adjust the spacing.
+// Inspection form and activity report: a tidy grid, two signatures per row. In every signature the label is on top,
+// then the name (bold), then the title centered right under the name. Change these three numbers to adjust the spacing.
 export const SIG_GAP = "10mm";    // empty space above the first name of a signature (room to sign)
 export const SIG_NEXT = "6mm";    // space above the 2nd, 3rd... name under the same label
 export const SIG_GRID = "display:grid;grid-template-columns:1fr 1fr;gap:8mm 14mm;align-items:start;justify-content:stretch;";
 const RESET = "all:unset;display:block;box-sizing:border-box;text-align:left;";   // ignores any old style, so the alignment is always the same
 const UNIT = "all:unset;display:inline-block;box-sizing:border-box;text-align:center;max-width:100%;";   // the name and its title are ONE unit...
 const LINE = "all:unset;display:block;text-align:center;";                                                 // ...so the title is centered right under the name
-export function sigsInspectionHtml(sigs) {
+
+// One piece of HTML per signature block. extra(i, n) can add a style to block i of n blocks.
+function sigBlocks(sigs, extra = () => "") {
   const list = shown(sigs), anyLabel = list.some(b => has(b.label));
-  return list.map(b => {
+  return list.map((b, i) => {
     // a signature without a label gets an empty line, so the names of both columns start on the same level
     const top = has(b.label) ? `<div style="${RESET}line-height:1.3">${esc(b.label)}</div>` : anyLabel ? `<div style="${RESET}line-height:1.3">&nbsp;</div>` : "";
-    const people = namesOf(b).map((p, i) =>
-      `<div style="${RESET}margin-top:${i ? SIG_NEXT : SIG_GAP}"><div style="${UNIT}"><div style="${LINE}min-height:1.3em;font-weight:700">${esc(upper(p.name))}</div>` +
+    const people = namesOf(b).map((p, k) =>
+      `<div style="${RESET}margin-top:${k ? SIG_NEXT : SIG_GAP}"><div style="${UNIT}"><div style="${LINE}min-height:1.3em;font-weight:700">${esc(upper(p.name))}</div>` +
       (has(p.title) ? `<div style="${LINE}">${esc(p.title)}</div>` : "") + `</div></div>`).join("");
-    return `<div style="${RESET}break-inside:avoid">${top}${people}</div>`;
-  }).join("");
+    return `<div style="${RESET}break-inside:avoid;${extra(i, list.length)}">${top}${people}</div>`;
+  });
+}
+
+// Inspection form: the grid itself is made by the form (it uses SIG_GRID on the container).
+export function sigsInspectionHtml(sigs) {
+  return sigBlocks(sigs).join("");
 }
 
 // Outgoing letter: one block with one name looks exactly like before; several blocks sit side by side.
@@ -41,11 +48,12 @@ export function sigsOutgoingHtml(sigs) {
   return list.length > 1 ? row(list.join("")) : list.join("");
 }
 
-// Activity report: "NOTED BY:" style label, then the name, then the title.
+// Activity report: the same grid as the inspection form, kept at the bottom of the page.
+// Two or more blocks go left and right ("PREPARED by:" first, then "NOTED BY:" or MENRO's signature).
+// A single block sits on the right.
 export function sigsReportHtml(sigs) {
-  const list = shown(sigs).map(b => `<div class="rsig">${has(b.label) ? `<div class="rn">${esc(b.label)}</div>` : ""}` +
-    namesOf(b).map((p, i) => `<b${i ? MORE : ""}>${esc(upper(p.name))}</b>${has(p.title) ? `<i${i ? BLOCK : ""}>${esc(p.title)}</i>` : ""}`).join("") + `</div>`);
-  return list.length > 1 ? row(list.join("")) : list.join("");
+  const blocks = sigBlocks(sigs, (i, n) => n === 1 ? "grid-column:2;" : "");
+  return blocks.length ? `<div style="${SIG_GRID}margin:auto 0 8mm;">${blocks.join("")}</div>` : "";
 }
 
 // ---- the editor ----

@@ -22,7 +22,7 @@ function breakdownRow(l, cols, canEdit) {
   const list = entriesOf(l);
   const listed = list.reduce((t, e) => t + (Number(e.amount) || 0), 0);
   const unlisted = Math.round(((Number(l.used) || 0) - listed) * 100) / 100;
-  const rows = list.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(money(e.amount))}</td><td><small class="note">${esc(fmtWhen(e.at))} - ${esc(e.by || "")}</small></td>${canEdit ? `<td><button type="button" class="btn alt" data-bddel="${esc(e.id)}" data-line="${esc(l.id)}">Remove</button></td>` : ""}</tr>`).join("")
+  const rows = list.map(e => `<tr><td>${esc(e.name)}</td><td>${esc(money(e.amount))}</td><td><small class="note">${esc(fmtWhen(e.at))} - ${esc(e.by || "")}</small></td>${canEdit ? `<td>${e.prId ? '<small class="note">From a PR</small>' : `<button type="button" class="btn alt" data-bddel="${esc(e.id)}" data-line="${esc(l.id)}">Remove</button>`}</td>` : ""}</tr>`).join("")
     + (unlisted > 0 ? `<tr><td><i>Earlier amount (no name)</i></td><td>${esc(money(unlisted))}</td><td></td>${canEdit ? "<td></td>" : ""}</tr>` : "");
   return `<tr data-bdbox="${esc(l.id)}"><td colspan="${cols}" style="background:#f6f8f6">
     <b>Breakdown of used budget: ${esc(l.name)}</b>
@@ -88,7 +88,7 @@ function render(sec, context) {
   const again = () => (context.redraw ? context.redraw() : render(sec, context));
 
   const year = state.year;
-  const years = [...new Set([thisYear() + 1, thisYear(), year, ...lines.map(l => l.year)].filter(Number.isFinite))].sort((a, b) => b - a);
+  const years = [...new Set([...Array.from({ length: 9 }, (_, i) => thisYear() + 5 - i), year, ...lines.map(l => l.year)].filter(Number.isFinite))].sort((a, b) => b - a);
   const yearLines = lines.filter(l => l.year === year);
   const summary = budgetSummary(year, lines);
   const empty = !yearLines.length;
