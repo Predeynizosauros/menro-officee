@@ -1,13 +1,12 @@
-// extras/tv.js - the TV Display: full-size screens that rotate (Letters, Schedule, PRs & Reimbursements, Payroll, Nest Watch, Ratings).
+// extras/tv.js - the TV Display: full-size screens that rotate (Letters, Schedule, PRs & Reimbursements, Payroll, Nest Watch).
 // Read-only. It never shows remarks, letter contents, photos, or payroll amounts.
 import { esc, fmtWhen, page } from "../core/ui.js";
 import { logout } from "../core/auth.js";
 import { nestInfo, fmtDay } from "../core/nests.js";
-import { summarize, starsHtml } from "../core/feedback.js";
 import { PAYROLL_CUTOFFS } from "../core/payroll.js";
 
 const TZ = "Asia/Manila", DWELL = 20, ORDER = ["For Review", "For Inspection", "Done", "Archive"];
-const SCREENS = [{ k: "letters", t: "Letters" }, { k: "sched", t: "Schedule" }, { k: "pr", t: "PR / Reimb." }, { k: "payroll", t: "Payroll" }, { k: "nests", t: "Nests" }, { k: "rating", t: "Ratings" }];
+const SCREENS = [{ k: "letters", t: "Letters" }, { k: "sched", t: "Schedule" }, { k: "pr", t: "PR / Reimb." }, { k: "payroll", t: "Payroll" }, { k: "nests", t: "Nests" }];
 const today = () => new Date().toLocaleDateString("en-CA", { timeZone: TZ });
 const addDays = (s, n) => { const d = new Date(s + "T00:00:00Z"); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0, 10); };
 const nowMin = () => { const [h, m] = new Date().toLocaleTimeString("en-GB", { timeZone: TZ, hour12: false, hour: "2-digit", minute: "2-digit" }).split(":"); return +h * 60 + +m; };
@@ -72,9 +71,8 @@ export function openTV(first, { kiosk = false } = {}) {
   const activePR = () => data.prs.filter(p => p.office !== "Completed");
   // payroll batches of this month and last month (older ones are finished business)
   const recentPayrolls = () => data.payrolls.filter(p => String(p.month) >= prevMonth());
-  const monthFb = () => data.feedback.filter(x => String(x.date || "") >= today().slice(0, 7) + "-01");
   const activeNests = () => data.nests.map(n => ({ n, i: nestInfo(n) })).filter(r => r.i.active).sort((a, b) => a.i.left - b.i.left);
-  const has = k => k === "letters" ? true : k === "sched" ? data.events.some(v => v.status !== "Cancelled" && v.date >= today()) : k === "pr" ? activePR().length > 0 : k === "payroll" ? recentPayrolls().length > 0 : k === "nests" ? activeNests().length > 0 : monthFb().length > 0;
+  const has = k => k === "letters" ? true : k === "sched" ? data.events.some(v => v.status !== "Cancelled" && v.date >= today()) : k === "pr" ? activePR().length > 0 : k === "payroll" ? recentPayrolls().length > 0 : k === "nests" ? activeNests().length > 0 : false;
   const visible = () => SCREENS.filter(s => has(s.k));
 
   const BUILD = {
@@ -99,12 +97,6 @@ export function openTV(first, { kiosk = false } = {}) {
     payroll() {
       const list = recentPayrolls();
       return { title: "Payroll (" + list.length + ")", body: list.map(p => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(p.group)}</b><span>${esc(payLabel(p).split(" \u00b7 ").slice(1).join(" \u00b7 "))}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="pr">${esc(p.location)}</em><span>Updated ${fmtWhen(p.updatedAt)}</span></div></div>`).join("") || empty("No payroll batches to show.") };
-    },
-    rating() {
-      const t = summarize(monthFb()), max = Math.max(1, ...t.dist);
-      const month = new Date().toLocaleDateString("en-PH", { timeZone: TZ, month: "long", year: "numeric" });
-      return { title: "Client Rating - " + month, body: t.n ? `<div class="tvx-rate"><div class="tvx-rbig"><b>${t.overall.toFixed(1)}</b><span>out of 5</span>${starsHtml(t.overall)}<small>Based on ${t.n} client${t.n === 1 ? "" : "s"} this month</small></div>
-        <div class="tvx-rdist">${t.dist.map((n, i) => `<div class="tvx-rr"><span>${5 - i} ★</span><div class="tvx-bar"><i style="width:${n / max * 100}%"></i></div><b>${n}</b></div>`).join("")}</div></div>` : empty("No ratings yet this month.") };
     },
     nests() {
       const list = activeNests();
@@ -193,7 +185,7 @@ export function openTV(first, { kiosk = false } = {}) {
 
 // Sir JC's page: a button that opens the display on this computer.
 export const tvPage = { id: "tv", label: "TV Display", render: (sec, ctx) => {
-  page(sec, "TV Display", "A read-only screen for the office TV. It rotates between Letters, Schedule, PRs and Reimbursements, Payroll, Nest Watch and the client rating.",
+  page(sec, "TV Display", "A read-only screen for the office TV. It rotates between Letters, Schedule, PRs and Reimbursements, Payroll and Nest Watch.",
     `<div class="card"><button type="button" class="btn" id="tvOpen">Open TV Display</button>
       <p class="note">Press Esc to leave it. The TV in the office should log in with its own account, so it stays read-only.</p></div>`);
   sec.querySelector("#tvOpen").onclick = () => openTV({ letters: ctx.letters, events: ctx.events, prs: ctx.prs, nests: ctx.nests, feedback: ctx.feedback, payrolls: ctx.payrolls });

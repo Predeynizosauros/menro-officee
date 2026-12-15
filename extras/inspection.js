@@ -16,12 +16,17 @@ const yearOf = d => String(d.year || "").trim() || (d.dinsp ? String(d.dinsp).sl
 const startSigs = user => { const s = defaultSigs("inspection"), p = s[0] && s[0].people[0]; if (p && !String(p.name || "").trim()) p.name = user.name; return s; };
 // stage / note = where the letter is in the review flow (see core/documents.js). "" = not saved yet, or saved before the flow existed.
 // createdBy = who made the document ("" while it is not saved yet). Only that person (Jayson or CJ) can edit and send it.
-const blank = user => ({ id: null, letterId: "", stage: "", note: "", createdBy: "", ...newState(), data: { paper: "long", text: "m", sigs: startSigs(user), c: {}, p: {} } });
-export const startNew = (user, letter) => { cur = blank(user); if (letter) { cur.letterId = letter.id; cur.data.estab = letter.from || ""; } };
+// taskId = the task this form was made for ("" when it was not made from a task).
+const blank = user => ({ id: null, letterId: "", taskId: "", stage: "", note: "", createdBy: "", ...newState(), data: { paper: "long", text: "m", sigs: startSigs(user), c: {}, p: {} } });
+export const startNew = (user, letter, task) => {
+  cur = blank(user);
+  if (letter) { cur.letterId = letter.id; cur.data.estab = letter.from || ""; }
+  if (task) cur.taskId = task.id;
+};
 export const openDoc = d => {
   const saved = JSON.parse(JSON.stringify(d.data || {}));
   saved.sigs = saved.sigs ? normSigs(saved.sigs) : legacySigs("inspection", saved);          // an older form keeps the signatures it always had
-  cur = { id: d.id, letterId: d.letterId || "", stage: d.stage || "", note: d.stageNote || "", createdBy: d.createdBy || "", photos: [], removed: [], loaded: false, data: saved };
+  cur = { id: d.id, letterId: d.letterId || "", taskId: d.taskId || "", stage: d.stage || "", note: d.stageNote || "", createdBy: d.createdBy || "", photos: [], removed: [], loaded: false, data: saved };
   cur.data.c = cur.data.c || {}; cur.data.p = cur.data.p || {};
 };
 
@@ -132,7 +137,7 @@ function render(sec, { user, letters, go }) {
     try {
       if (!String(d.year || "").trim()) { d.year = yearOf(d); const yi = q('[data-k="year"]'); if (yi) yi.value = d.year; }
       d.photos = metaOf(cur);
-      cur.id = await saveDocument({ id: cur.id, kind: "inspection", letterId: cur.letterId, title: (d.estab || "Untitled inspection letter").trim(), data: d }, user);
+      cur.id = await saveDocument({ id: cur.id, kind: "inspection", letterId: cur.letterId, taskId: cur.taskId, title: (d.estab || "Untitled inspection letter").trim(), data: d }, user);
       if (!cur.stage) cur.stage = "Drafting";                // a brand-new document starts in Drafting (saveDocument sets it)
       await persist(cur.id, cur, user); msg.textContent = "Saved."; return true;
     }

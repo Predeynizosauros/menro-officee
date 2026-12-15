@@ -3,7 +3,7 @@
 import { esc, page, fmtWhen } from "../core/ui.js";
 import { errText } from "../core/images.js";
 import {
-  BUDGET_FUNDS, budgetSummary, seedLines, saveLine, updateLine, deleteLine,
+  BUDGET_FUNDS, budgetSummary, seedLines, saveLine, updateLine, deleteLine, deleteBudgetYear,
   addUsedEntry, removeUsedEntry, entriesOf, canSetBudget, canSetUsed
 } from "../core/budget.js";
 
@@ -14,7 +14,6 @@ const money = n => (n === null || n === undefined || n === "") ? "-" : peso(Numb
 const remainingCell = n => (n === null || n === undefined) ? "-" : n < 0
   ? `<b style="color:#b3453a">${esc(peso(n))}</b> <small>over budget</small>`
   : `<b>${esc(peso(n))}</b>`;
-const thisYear = () => Number(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }).slice(0, 4));
 const val = (form, name) => form.elements.namedItem(name).value;
 
 // the breakdown box under a line
@@ -84,11 +83,11 @@ function render(sec, context) {
   const lines = context.budgetLines || [];
   const isJC = canSetBudget(user), canEdit = canSetUsed(user);
   if (!isJC) { state.lineForm = false; state.editLine = null; }
-  if (state.year === null) state.year = thisYear();
+  if (state.year === null) state.year = 2027;
   const again = () => (context.redraw ? context.redraw() : render(sec, context));
 
   const year = state.year;
-  const years = [...new Set([...Array.from({ length: 9 }, (_, i) => thisYear() + 5 - i), year, ...lines.map(l => l.year)].filter(Number.isFinite))].sort((a, b) => b - a);
+  const years = [...new Set([...Array.from({ length: 9 }, (_, i) => 2027 + i), year, ...lines.map(l => l.year)].filter(y => Number.isFinite(y) && y >= 2027))].sort((a, b) => b - a);
   const yearLines = lines.filter(l => l.year === year);
   const summary = budgetSummary(year, lines);
   const empty = !yearLines.length;
@@ -96,14 +95,14 @@ function render(sec, context) {
   if (state.openLine && !yearLines.some(l => l.id === state.openLine)) state.openLine = null;
 
   const emptyCard = `<div class="card"><h3>No budget lines for ${year} yet</h3>` + (isJC
-    ? `<p class="note" style="margin:0 0 12px">You can copy the budget lines from the 2026 Excel file in one click, then change any amount. Or add your own lines one by one.</p>
+    ? `<p class="note" style="margin:0 0 12px">You can copy the standard budget lines in one click, then change any amount. Or add your own lines one by one.</p>
        <button type="button" class="btn" id="budgetSeed">Set up ${year} budget lines</button> <span class="note" id="budgetSeedMsg" role="status"></span>`
     : `<p class="note" style="margin:0">Sir JC has not set up the budget lines for ${year} yet.</p>`) + `</div>`;
 
   page(sec, "Budget monitoring",
     "Budget per line for the year, how much has been used, and what is left. Press Breakdown on a line to add what was used (name and amount).",
     `<div data-bdroot><div class="row"><label style="max-width:160px">Year<select id="budgetYear">${years.map(y => `<option${y === year ? " selected" : ""}>${y}</option>`).join("")}</select></label></div>
-     ${isJC ? `<div style="margin:0 0 16px"><button type="button" class="btn alt" id="lineNew">+ Add budget line</button></div>` : ""}
+     ${isJC ? `<div style="margin:0 0 16px"><button type="button" class="btn alt" id="lineNew">+ Add budget line</button> <button type="button" class="btn alt" id="budgetDelete2026">Delete 2026 budget data</button></div>` : ""}
      ${isJC && state.lineForm ? lineFormHtml(year) : ""}
      ${empty ? emptyCard : `<div class="card"><h3>Whole MENRO budget for ${year}</h3>
         <div class="tablewrap"><table><thead><tr><th>Budget</th><th>Used</th><th>Remaining</th></tr></thead><tbody>
@@ -117,9 +116,23 @@ function render(sec, context) {
 
   q("#budgetYear").onchange = e => { state.year = Number(e.target.value); closeForms(); state.openLine = null; again(); };
   if (q("#lineNew")) q("#lineNew").onclick = () => { closeForms(); state.lineForm = true; again(); };
+  if (q("#budgetDelete2026")) q("#budgetDelete2026").onclick = async () => {
+    if (!confirm("Permanently delete all 2026 budget lines and 2026 budget expense records? This cannot be undone.")) return;
+    const button = q("#budgetDelete2026"), msg = q("#budgetMsg");
+    button.disabled = true;
+    try {
+      const count = await deleteBudgetYear(2026, user);
+      if (state.year === 2026) state.year = 2027;
+      if (msg) msg.textContent = "Deleted " + count + " 2026 budget record" + (count === 1 ? "" : "s") + ".";
+      again();
+    } catch (error) {
+      if (msg) msg.textContent = errText(error);
+      button.disabled = false;
+    }
+  };
 
   if (q("#budgetSeed")) q("#budgetSeed").onclick = async () => {
-    if (!confirm("Copy the budget lines from the 2026 Excel file into " + year + "? You can edit every amount afterwards.")) return;
+    if (!confirm("Copy the standard budget lines into " + year + "? You can edit every amount afterwards.")) return;
     const button = q("#budgetSeed"), msg = q("#budgetSeedMsg");
     button.disabled = true;
     try { await seedLines(year, user); again(); }

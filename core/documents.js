@@ -145,13 +145,16 @@ export function watchDocuments(ok, fail) {
 }
 
 // Saves a new document, or updates the one being edited. Returns its id.
-// Editing never touches the stage; only moveStage() does that.
-export async function saveDocument({ id, kind, letterId, title, data }, user) {
+// Editing never touches the stage or the task link; only moveStage() changes the stage.
+// taskId = the task this document was made for (optional). It is written once, when the document is created,
+// and only when there is one, so documents without a task look exactly as before.
+export async function saveDocument({ id, kind, letterId, taskId, title, data }, user) {
   const now = new Date().toISOString(), clean = JSON.parse(JSON.stringify(data));
   if (id) { await updateDoc(doc(db, "documents", id), { letterId: letterId || "", title, data: clean, updatedBy: user.name, updatedAt: now }); return id; }
   const nid = Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
   const stage = kind === "inspection" ? { stage: "Drafting", stageNote: "", stageHistory: [] } : {};
-  await setDoc(doc(db, "documents", nid), { kind, letterId: letterId || "", title, data: clean, ...stage, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now });
+  const task = taskId ? { taskId } : {};
+  await setDoc(doc(db, "documents", nid), { kind, letterId: letterId || "", ...task, title, data: clean, ...stage, createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now });
   return nid;
 }
 

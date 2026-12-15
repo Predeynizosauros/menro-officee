@@ -526,3 +526,6 @@ body.tv-on{overflow:hidden}
   #letter .box,#letter .sigs,#letter .chk-t tr{break-inside:avoid}
   #letter .rh{break-after:avoid}
 }
+
+.tk-doc{margin:10px 0 0;padding:10px 12px;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;border:1px solid var(--line);border-radius:6px;background:#f8f9f7}
+.tk-doc p{margin:0;font-size:13px}

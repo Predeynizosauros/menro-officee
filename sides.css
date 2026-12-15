@@ -381,3 +381,51 @@ body.tv-only .side, body.tv-only #main{display:none}
   body.qr-print .qr-org{font-size:15pt}
   body.qr-print .qr-url{color:#000;font-size:13pt}
 }
+
+
+/* ---- Tasks page (extras/tasks.js). Paste this at the very bottom of sides.css. ---- */
+.tk-msg{margin:0 0 14px;padding:10px 12px;border-radius:8px;background:#e8f3ec;color:#1d4d35}
+.tk-new{display:grid;grid-template-columns:1fr 200px auto;gap:12px;align-items:end}
+.tk-sec{margin:22px 0}
+.tk-sec>h3{margin:0 0 10px}
+
+.tk-card{--c:#929c95;background:#fff;border:1px solid #dfe5e1;border-left:6px solid var(--c);border-radius:10px;padding:14px 16px;margin:0 0 12px}
+.tk-card[data-s="Monitoring"]{--c:#8a5fb0}
+.tk-card[data-s="With assignee"]{--c:#c99a46}
+.tk-card[data-s="For checking"]{--c:#3f7fa3}
+.tk-card[data-s="Returned"]{--c:#b64a3c}
+.tk-card[data-s="For archiving"]{--c:#2f7d57}
+.tk-card[data-s="Archived"]{--c:#929c95}
+
+.tk-top{display:flex;align-items:flex-start;gap:8px}
+.tk-head{flex:1;min-width:0}
+.tk-title{font-weight:700;font-size:16px;overflow-wrap:anywhere}
+.tk-sub{margin-top:2px;font-size:13px;color:#5d6d64}
+.tk-stg{flex:none;padding:3px 10px;border-radius:999px;background:var(--c);color:#fff;font-size:12px;font-weight:600;white-space:nowrap}
+.tk-stg[data-s="Monitoring"]{--c:#8a5fb0}
+.tk-stg[data-s="With assignee"]{--c:#c99a46}
+.tk-stg[data-s="For checking"]{--c:#3f7fa3}
+.tk-stg[data-s="Returned"]{--c:#b64a3c}
+.tk-stg[data-s="For archiving"]{--c:#2f7d57}
+.tk-stg[data-s="Archived"]{--c:#929c95}
+
+.tk-meta{display:flex;flex-wrap:wrap;gap:6px 16px;margin-top:10px;font-size:14px}
+.tk-age{color:#5d6d64}
+.tk-age.late{color:#b25b00;font-weight:600}
+.tk-note{margin:10px 0 0;padding:8px 10px;border-radius:8px;background:#fbeceb;color:#7a2d24;white-space:pre-wrap}
+.tk-last{margin:8px 0 0;font-size:13px;color:#5d6d64}
+.tk-btns{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}
+
+.tk-comments{margin-top:14px;padding-top:12px;border-top:1px solid #e6ebe8}
+.tk-comments h4{margin:0 0 8px;font-size:14px}
+.tk-cl{list-style:none;margin:0 0 10px;padding:0}
+.tk-cl li{margin:0 0 8px;padding:8px 10px;border-radius:8px;background:#f3f6f4;white-space:pre-wrap;overflow-wrap:anywhere}
+.tk-cl small{color:#6a7a71}
+.tk-cbox{display:flex;flex-direction:column;align-items:flex-start;gap:8px}
+.tk-cbox textarea{width:100%}
+
+@media(max-width:700px){
+  .tk-new{grid-template-columns:1fr}
+  .tk-top{flex-wrap:wrap}
+}
+@media print{.tk-btns,.tk-cbox,.tk-new{display:none!important}}

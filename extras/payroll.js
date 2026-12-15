@@ -3,7 +3,7 @@
 import { esc, fmtWhen, page } from "../core/ui.js";
 import {
   PAYROLL_GROUPS, PAYROLL_CUTOFFS, PAYROLL_LOCATIONS, DONE,
-  createPayroll, updatePayroll, updatePayrollAmount, markDone, reopenPayroll, setBudget, budgetSummary
+  createPayroll, updatePayroll, updatePayrollAmount, markDone, reopenPayroll, setBudget, deletePayrollBudget, budgetSummary
 } from "../core/payroll.js";
 import { errText } from "../core/images.js";
 
@@ -15,7 +15,6 @@ const monthLabel = month => {
     .format(new Date(Date.UTC(year, number - 1, 1)));
 };
 const peso = n => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(n);
-const thisYear = () => Number(new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" }).slice(0, 4));
 const money = n => (n === null || n === undefined || n === "") ? "-" : peso(Number(n));
 const remainingCell = n => n === null ? "-" : n < 0
   ? `<b style="color:#b3453a">${esc(peso(n))}</b> <small>over budget</small>`
@@ -31,7 +30,7 @@ function budgetCard(canManage, year, years, budgets, payrolls) {
     r.byGroup.map(g => `<tr><td>${esc(g.group)}</td><td>${esc(money(g.used))}</td></tr>`).join("") +
     `</tbody></table></div>
     <p class="note" style="margin:10px 0 0">Used = total of all payroll batches in ${year}, across every group.</p>
-    ${canManage ? `<div style="margin-top:12px"><button type="button" class="btn alt" id="budgetNew">Set yearly budget</button></div>` : ""}
+    ${canManage ? `<div style="margin-top:12px"><button type="button" class="btn alt" id="budgetNew">Set yearly budget</button> <button type="button" class="btn alt" id="payrollDelete2026">Delete 2026 payroll budget</button></div>` : ""}
     <div id="budgetFormBox"></div></div>`;
 }
 
@@ -42,17 +41,17 @@ function render(sec, context) {
   const amountOf = id => amounts.find(a => a.id === id)?.amount;
   const canManage = user.role === "payroll";
   if (!canManage) { state.form = false; state.budgetForm = false; }
-  if (state.year === null) state.year = thisYear();
+  if (state.year === null) state.year = 2027;
   const again = () => render(sec, context);
   const batch = state.open ? payrolls.find(item => item.id === state.open) : null;
   if (batch) return detail(sec, user, batch, again, amountOf(batch.id));
   state.open = null;
 
   const years = [...new Set([
-    thisYear(), state.year,
+    2027, state.year,
     ...budgets.map(b => b.year),
     ...payrolls.map(p => Number(String(p.month).slice(0, 4)))
-  ].filter(Number.isFinite))].sort((a, b) => b - a);
+  ].filter(year => Number.isFinite(year) && year >= 2027))].sort((a, b) => b - a);
 
   const list = [...payrolls].sort((a, b) => String(b.month).localeCompare(String(a.month)) || String(b.updatedAt).localeCompare(String(a.updatedAt)));
   page(sec, "Payroll tracking", "Track each group's payroll cutoff as it moves between offices, its total amount, and the office's yearly budget left. No employee names, attendance, or individual pay are recorded.",
@@ -65,6 +64,20 @@ function render(sec, context) {
 
   // year picker
   sec.querySelector("#payrollYear").onchange = e => { state.year = Number(e.target.value); again(); };
+
+  const payrollDelete2026 = sec.querySelector("#payrollDelete2026");
+  if (payrollDelete2026) payrollDelete2026.onclick = async () => {
+    if (!confirm("Permanently delete the 2026 payroll office budget? Payroll batches and their amounts will be kept.")) return;
+    payrollDelete2026.disabled = true;
+    try {
+      await deletePayrollBudget(2026, user);
+      state.year = 2027;
+      again();
+    } catch (error) {
+      alert(errText(error));
+      payrollDelete2026.disabled = false;
+    }
+  };
 
   // set yearly budget (one for the whole office)
   const budgetBox = sec.querySelector("#budgetFormBox");

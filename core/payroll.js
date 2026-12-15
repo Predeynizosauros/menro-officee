@@ -1,6 +1,6 @@
 // core/payroll.js - payroll batches, their movement between offices, and one yearly office budget.
 import { db } from "./firebase.js";
-import { collection, onSnapshot, doc, runTransaction, setDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { collection, onSnapshot, doc, runTransaction, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const PAYROLL_GROUPS = ["Landfill 1", "Landfill 2", "Streetsweeper", "Office", "Enforcer"];
 export const PAYROLL_CUTOFFS = [
@@ -70,6 +70,13 @@ export async function setBudget({ year, amount }, user) {
     year, amount: parseAmount(amount),
     updatedBy: user.name, updatedAt: new Date().toISOString()
   });
+}
+
+export async function deletePayrollBudget(year, user) {
+  if (!canManagePayroll(user)) throw refuse();
+  if (!Number.isInteger(year)) throw new Error("Choose a valid year.");
+  await deleteDoc(doc(db, "payrollBudgets", budgetId(year)));
+  return 1;
 }
 
 export async function createPayroll({ group, month, cutoff, amount }, user) {

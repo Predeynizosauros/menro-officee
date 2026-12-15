@@ -8,6 +8,8 @@ import { documentsPage } from "../extras/documents.js";
 import { nestPage } from "../extras/nests.js";
 import { inventoryPage } from "../extras/inventory.js";  
 import { trackPage } from "../extras/track.js";
+import { tasksPage } from "../extras/tasks.js";
+
 
 export const pages = [
   { id: "ready", label: "Ready for documents", render: (sec, { letters, documents, user, go }) => {
@@ -32,3 +34,4 @@ export const pages = [
       page(sec, "Archive", "Archived letters (read-only).", `<div class="card">${lettersTable(letters.filter(l => l.status === "Archive"))}</div>`) }
 ];
 pages.push(inventoryPage);
+pages.push(tasksPage);

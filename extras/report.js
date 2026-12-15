@@ -15,7 +15,14 @@ const PAPERS = {                                  // width and height in mm
 const MENRO_NAME = "Municipal Environment and Natural Resources Office (MENRO)";
 const SUGGEST = ["Sariaya Public Information Office (SPIO)", "the 512th PCGA Squadron CGADSTL", "Bantay Dagat", "Barangay officials"];
 const BODY2 = "The sea turtles were assessed to be in good condition and were safely returned to their natural marine habitat following proper handling and safety protocols.";
+const FONT_SIZES = [11, 12, 13, 14, 16];          // text size choices (pt)
+const MM = 96 / 25.4;                             // CSS pixels per millimeter
 let cur = null;
+
+// the dashed outline only shows on screen while you hover or drag. It never prints.
+const DRAG_CSS = `#letter .rpages [data-drag]{cursor:move;touch-action:none;outline:1px dashed transparent;outline-offset:1mm}
+#letter .rpages [data-drag]:hover,#letter .rpages [data-drag].dragging{outline-color:#2f7d57}
+@media print{#letter .rpages [data-drag]{outline:none!important}}`;
 
 const blank = () => ({ id: null, letterId: "", loaded: true, photos: [], removed: [],
   data: { count: "", species: "Olive Ridley sea turtles", scientific: "Lepidochelys olivacea", location: "", date: "", partners: [], body2: BODY2, photos: [], sigs: defaultSigs("report") } });
@@ -32,17 +39,22 @@ const words = n => n < 20 ? ones[n] : n < 100 ? tens[Math.floor(n / 10)] + (n % 
   : n < 1000 ? ones[Math.floor(n / 100)] + " hundred" + (n % 100 ? " " + words(n % 100) : "")
   : words(Math.floor(n / 1000)) + " thousand" + (n % 1000 ? " " + words(n % 1000) : "");
 
-const pageHtml = inner => `<div class="rpage"><img class="rh" src="assets/report-header.png" alt="" onerror="this.style.visibility='hidden'"><div class="rmain">${inner}</div><img class="rf" src="assets/report-footer.png" alt="" onerror="this.style.visibility='hidden'"></div>`;
+// where the signatures / footer were moved to ({ x, y } in mm, from their normal place)
+const posStyle = p => (p && (p.x || p.y)) ? `position:relative;left:${p.x}mm;top:${p.y}mm;` : "";
+
+// fs = text size in pt (only the first page uses it). The footer can be dragged; its position is the same on every page.
+const pageHtml = (inner, fs) => `<div class="rpage"><img class="rh" src="assets/report-header.png" alt="" onerror="this.style.visibility='hidden'"><div class="rmain"${fs ? ` style="font-size:${fs}pt"` : ""}>${inner}</div><img class="rf" data-drag="foot" draggable="false" style="${posStyle(cur.data.footPos)}" src="assets/report-footer.png" alt="" onerror="this.style.visibility='hidden'"></div>`;
 
 function pagesHtml() {
   const d = cur.data, blankSp = '<span class="blank">________</span>', b = x => `<b>${x ? esc(x) : blankSp}</b>`;
+  const fs = Number(d.fs) || 12;
   const n = parseInt(d.count, 10), cnt = n > 0 ? words(n) + " (" + n + ")" : "";
   const list = [MENRO_NAME, ...(d.partners || []).map(x => x.trim()).filter(Boolean)];
   const who = list.length === 1 ? b(list[0]) : list.length === 2 ? b(list[0]) + " and " + b(list[1]) : list.slice(0, -1).map(b).join(", ") + ", and " + b(list[list.length - 1]);
   const date = d.date ? new Date(d.date + "T00:00").toLocaleDateString("en-US", { month: "long", day: "numeric", year: "numeric" }) : "";
   const paras = String(d.body2 || "").split(/\n\s*\n/).map(x => x.trim()).filter(Boolean).map(x => `<p>${esc(x).replace(/\n/g, "<br>")}</p>`).join("");
   let out = pageHtml(`<h1 class="rt">Activity Report</h1><div class="rbody"><p>A total of <b>${cnt ? esc(cnt) : blankSp} ${d.species ? esc(d.species) : ""}${d.scientific ? ` (<i>${esc(d.scientific)}</i>)` : ""}</b> were successfully released at ${b(d.location)} on ${b(date)} through the joint efforts of the ${who}.</p>${paras}</div>
-    ${sigsReportHtml(d.sigs)}`);
+    <div data-drag="sig" draggable="false" style="margin-top:auto;${posStyle(d.sigPos)}">${sigsReportHtml(d.sigs)}</div>`, fs);
   for (let i = 0; i < cur.photos.length; i += 4) {
     const cells = [0, 1, 2, 3].map(k => { const p = cur.photos[i + k]; return p ? `<figure><div class="rph"><img src="${p.data}" alt="" style="width:${p.size || 100}%;height:${p.size || 100}%;object-fit:${p.fit === "contain" ? "contain;border:0" : "cover"}"></div><figcaption>${esc(p.caption || "")}</figcaption></figure>` : '<figure class="empty"></figure>'; }).join("");
     out += pageHtml(`<h2 class="rt2">Photo Documentation</h2><div class="rgrid">${cells}</div>`);
@@ -50,9 +62,34 @@ function pagesHtml() {
   return out;
 }
 
+// Drag the signatures or the footer with the mouse (or a finger). The position is saved with the report, in mm.
+function wireDrag(box) {
+  box.onpointerdown = e => {
+    const el = e.target.closest("[data-drag]"); if (!el) return;
+    e.preventDefault();
+    const key = el.dataset.drag === "foot" ? "footPos" : "sigPos";
+    const start = { x: e.clientX, y: e.clientY }, base = { x: 0, y: 0, ...(cur.data[key] || {}) };
+    const all = () => (key === "footPos" ? box.querySelectorAll('[data-drag="foot"]') : [el]);     // the footer moves on every page together
+    const clamp = (v, m) => Math.max(-m, Math.min(m, v));
+    el.setPointerCapture(e.pointerId); el.classList.add("dragging");
+    const move = ev => {
+      const x = clamp(Math.round((base.x + (ev.clientX - start.x) / MM) * 2) / 2, 150);           // steps of 0.5 mm
+      const y = clamp(Math.round((base.y + (ev.clientY - start.y) / MM) * 2) / 2, 200);
+      cur.data[key] = { x, y };
+      all().forEach(n => { n.style.position = "relative"; n.style.left = x + "mm"; n.style.top = y + "mm"; });
+    };
+    const up = () => {
+      el.removeEventListener("pointermove", move); el.removeEventListener("pointerup", up); el.removeEventListener("pointercancel", up);
+      el.classList.remove("dragging");
+    };
+    el.addEventListener("pointermove", move); el.addEventListener("pointerup", up); el.addEventListener("pointercancel", up);
+  };
+}
+
 function render(sec, { user, letters, go }) {
   if (!cur) cur = blank();
   sec.id = "letter";                                           // the print rules in style.css look for this id
+  if (!document.getElementById("dragcss")) { const s = document.createElement("style"); s.id = "dragcss"; s.textContent = DRAG_CSS; document.head.appendChild(s); }
   const d = cur.data, v = k => esc(d[k] || "");
   const linkable = letters.filter(l => l.status !== "Archive" || l.id === cur.letterId);
   sec.innerHTML = `<h2 class="noprint">Activity report</h2>
@@ -61,6 +98,7 @@ function render(sec, { user, letters, go }) {
     <label class="fl1">Is this for an incoming letter?<select data-link><option value="">(not linked)</option>${linkable.map(l => `<option value="${esc(l.id)}"${l.id === cur.letterId ? " selected" : ""}>${esc(l.subject)} - ${esc(l.from)}</option>`).join("")}</select></label>
         <h3>Paper size</h3>
     <label class="fl1">Size for the report and printing<select data-k="paper">${Object.entries(PAPERS).map(([k, p]) => `<option value="${k}"${(d.paper || "short") === k ? " selected" : ""}>${esc(p.label)}</option>`).join("")}</select></label>
+    <label class="fl1">Text size (paragraphs and signatures)<select data-k="fs">${FONT_SIZES.map(n => `<option value="${n}"${String(d.fs || 12) === String(n) ? " selected" : ""}>${n} pt${n === 12 ? " (normal)" : ""}</option>`).join("")}</select></label>
     <h3>What happened</h3>
     <div class="formrow"><label class="fl1">How many?<input data-k="count" type="number" min="1" value="${v("count")}"></label><label class="fl1">Date<input data-k="date" type="date" value="${v("date")}"></label></div>
     <label class="fl1">What (common name)<input data-k="species" value="${v("species")}"></label>
@@ -79,7 +117,9 @@ function render(sec, { user, letters, go }) {
     <div style="margin:-6px 0 10px"><button type="button" class="btn alt" id="rCam">Take a photo with the camera</button></div>
     <div id="rThumbs" class="gal"></div>
     <h3>Signatures</h3>
+    <p class="note" style="margin:0 0 8px">Tip: in the preview, drag the signatures or the footer with the mouse to move them. They stay where you put them when you print.</p>
     <div id="sigBox"></div>
+    <div style="margin:6px 0 12px"><button type="button" class="btn alt" id="rReset">Reset signature and footer position</button></div>
     <div class="tp-actions" style="justify-content:flex-start;flex-wrap:wrap">
       <button type="button" class="btn" id="rSave">Save report</button><button type="button" class="btn alt" id="rPrint">Print</button>
       <button type="button" class="btn alt" id="rDone">Save and mark letter Done</button><button type="button" class="btn alt" id="rNew">New blank report</button></div>
@@ -104,7 +144,9 @@ function render(sec, { user, letters, go }) {
     q("#rCam").textContent = cur.photos.length ? "Take another photo" : "Take a photo with the camera";
   };
   drawPartners(); drawThumbs(); preview();
+  wireDrag(q("#rPages"));
   sigEditor(q("#sigBox"), d.sigs, { onChange: preview });
+  q("#rReset").onclick = () => { d.sigPos = null; d.footPos = null; preview(); };
   if (!cur.loaded) {                                           // a saved report: bring its photos back, in their saved order
     const mine = cur;
     loadPhotos(mine.id).then(list => {

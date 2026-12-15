@@ -14,7 +14,7 @@ export const BUDGET_FUNDS = [
   { id: "trust", label: "CALAMITY FUND (5%)" }
 ];
 
-// Starting lines, taken from the BUDGET 2026 and 20% DF sheets of the Excel file.
+// Standard starting lines used when setting up a new budget year.
 // "Other General Services" was removed on purpose. The Trust Fund has no starting lines.
 export const SEED_LINES = [
   { fund: "general", name: "Travelling Expenses - Local", code: "5-02-01-010", amount: 35000 },
@@ -138,6 +138,46 @@ export async function updateLine(line, { name, code, amount }, user) {
 export async function deleteLine(line, user) {
   if (!canSetBudget(user)) throw refuse();
   await deleteDoc(doc(db, "budgetLines", line.id));
+}
+
+export async function deleteBudgetYear(year, user) {
+  if (!canSetBudget(user)) throw refuse();
+  if (!Number.isInteger(year)) throw new Error("Choose a valid year.");
+
+  const [lineSnap, expenseSnap, prSnap] = await Promise.all([
+    getDocs(query(collection(db, "budgetLines"), where("year", "==", year))),
+    getDocs(query(collection(db, "budgetExpenses"), where("year", "==", year))),
+    getDocs(collection(db, "purchaseRequests"))
+  ]);
+
+  const refs = [
+    ...lineSnap.docs.map(item => item.ref),
+    ...expenseSnap.docs.map(item => item.ref)
+  ];
+  for (let i = 0; i < refs.length; i += 400) {
+    const batch = writeBatch(db);
+    refs.slice(i, i + 400).forEach(ref => batch.delete(ref));
+    await batch.commit();
+  }
+
+  const chargedPRs = prSnap.docs.filter(item => item.data().charge?.year === year);
+  for (let i = 0; i < chargedPRs.length; i += 400) {
+    const batch = writeBatch(db);
+    chargedPRs.slice(i, i + 400).forEach(item => {
+      const data = item.data(), now = new Date().toISOString();
+      batch.update(item.ref, {
+        charge: null,
+        updatedBy: user.name,
+        updatedAt: now,
+        history: [...(Array.isArray(data.history) ? data.history : []), {
+          at: now, by: user.name, type: "Charge removed", from: "", to: "",
+          note: "Removed after deleting the " + year + " budget"
+        }]
+      });
+    });
+    await batch.commit();
+  }
+  return refs.length + chargedPRs.length;
 }
 
 // ---- breakdown: add or remove one named entry; "used" always follows ----

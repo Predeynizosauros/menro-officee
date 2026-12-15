@@ -9,30 +9,37 @@
 import { esc } from "./ui.js";
 import { isForwarded, isMine } from "./letters.js";
 import * as docs from "./documents.js";
+import { waitingOn as taskWaitingOn } from "./tasks.js";      // NEW
 
 // Jayson and CJ each work only on their own inspection letters (the same rule as the tracker).
 const mine = (d, u) => (typeof docs.canWorkOn === "function" ? docs.canWorkOn(d, u) : (!d.createdBy || d.createdBy === u.name));
 
 // The ITEMS waiting for this person, per sidebar page id.
-// `more` holds extra lists that load separately (for example { prs }). It is undefined until they have loaded.
+// `more` holds extra lists that load separately (for example { prs, tasks }). It is undefined until they have loaded.
 export function waitingItems(u, letters, documents, more = {}) {
   const live = letters.filter(l => l.status !== "Archive");
   const insp = documents.filter(d => d.kind === "inspection" && d.stage);
+  // NEW: tasks waiting for this person. Left out completely until the tasks have loaded.
+  const tk = more.tasks ? { tasks: more.tasks.filter(t => taskWaitingOn(t, u)) } : {};
   if (u.role === "menro") return {
     final: live.filter(isForwarded),                                                         // forwarded to Sir JC for final review
-    track: insp.filter(d => d.stage === "For MENRO")                                         // inspection letters to check
+    track: insp.filter(d => d.stage === "For MENRO"),                                        // inspection letters to check
+    ...tk                                                                                    // tasks to check
     // PR rules for Sir JC go here
   };
   if (u.role === "approval") return {
     new: live.filter(l => !isForwarded(l) && l.status === "For Review"),                     // new letters to forward
     all: live.filter(l => l.status === "Done"),                                              // Done, ready to archive
-    track: insp.filter(d => d.stage === "For Admin" || (d.stage === "Sent" && !d.archived))  // to pass on, and sent ones to archive
+    track: insp.filter(d => d.stage === "For Admin" || (d.stage === "Sent" && !d.archived)), // to pass on, and sent ones to archive
+    ...tk                                                                                    // tasks to follow up, send on, or archive
   };
   if (u.role === "archiving") return {
     ready: letters.filter(l => l.status === "For Inspection" && isMine(l, u)),               // letters ready for documents (only mine)
-    track: insp.filter(d => (d.stage === "Returned" || d.stage === "For Mayor") && mine(d, u))
+    track: insp.filter(d => (d.stage === "Returned" || d.stage === "For Mayor") && mine(d, u)),
+    ...tk                                                                                    // tasks given to me
   };
   // if (u.role === "pr") return { pr: ... }   <- PR rules for Zeus go here
+  if (u.role === "pr" || u.role === "payroll") return { ...tk };                             // NEW: Zeus and Alan only have tasks to wait for (so far)
   return {};
 }
 
@@ -53,10 +60,16 @@ const WORDS = {
     menro: ["inspection letter to check", "inspection letters to check"],
     approval: ["inspection letter for you", "inspection letters for you"],
     archiving: ["inspection letter is with you", "inspection letters are with you"]
+  },
+  // NEW: tasks. Sir JC checks them, Jean follows them up, everyone else has them assigned.
+  tasks: {
+    menro: ["task to check", "tasks to check"],
+    approval: ["task for you to follow up", "tasks for you to follow up"],
+    other: ["task is with you", "tasks are with you"]
   }
 };
 export const alertNote = (role, id, n) => {
-  const w = id === "track" ? WORDS.track[role] : WORDS[id];
+  const w = id === "track" ? WORDS.track[role] : id === "tasks" ? (WORDS.tasks[role] || WORDS.tasks.other) : WORDS[id];
   return w ? n + " " + w[n === 1 ? 0 : 1] : String(n);
 };
 
@@ -112,7 +125,7 @@ export function createAlerts({ nav, go }) {
   // ---- the red dot on each waiting item in whatever page is showing ----
   // An element gets a dot when its id is in the waiting list:
   //   data-open="<id>"  letter rows (already there, it is how a row opens the letter)
-  //   data-flag="<id>"  anything else (inspection cards, PRs...). The dot goes inside that element, at the start.
+  //   data-flag="<id>"  anything else (inspection cards, tasks, PRs...). The dot goes inside that element, at the start.
   // A watcher repeats this whenever the page content changes, so no page needs to call it.
   let queued = false;
   const obs = new MutationObserver(() => {
@@ -136,7 +149,7 @@ export function createAlerts({ nav, go }) {
 
   return {
     // call after the letters and documents have loaded, and again after every change.
-    // `more` = extra lists that load separately, e.g. { prs }  (leave a list out until it has loaded)
+    // `more` = extra lists that load separately, e.g. { prs, tasks }  (leave a list out until it has loaded)
     update(user, letters, documents, more) {
       if (!user || user.role === "tv") return;
       role = user.role;

@@ -4,7 +4,7 @@ import { page, lettersTable } from "../core/ui.js";
 import { isForwarded } from "../core/letters.js";
 import { schedulePage } from "../extras/schedule.js";
 import { trackPage } from "../extras/track.js";
-
+import { tasksPage } from "../extras/tasks.js";
 
 const live = l => l.status !== "Archive";
 const TABS = [
@@ -19,5 +19,6 @@ export const pages = TABS.map(t => ({ id: t.id, label: t.label, render: (sec, { 
 } }));
 pages.push(schedulePage);
 pages.push(trackPage);
+pages.push(tasksPage);
 // Jean can follow the inspection letters in the tracker, but she does not open the full letter,
 // so the inspection form page is not added to her side.

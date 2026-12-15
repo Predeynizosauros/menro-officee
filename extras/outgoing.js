@@ -8,11 +8,16 @@ const DIM = { a4: [210, 297], short: [215.9, 279.4], long: [215.9, 330.2] };
 const SIZE = { s: "11pt", m: "12pt", l: "13pt" };
 let cur = null;
 const todayISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Asia/Manila" });
-const blank = () => ({ id: null, letterId: "", data: { paper: "a4", text: "m", date: todayISO(), dateStyle: "mdy", dateAlign: "left", salutation: "Sir/Madam:", sigs: defaultSigs("outgoing") } });
-export const startOutgoing = letter => { cur = blank(); if (letter) { cur.letterId = letter.id; cur.data.toOffice = letter.from || ""; cur.data.subject = "Re: " + (letter.subject || ""); } };
+// taskId = the task this letter was made for ("" when it was not made from a task)
+const blank = () => ({ id: null, letterId: "", taskId: "", data: { paper: "a4", text: "m", date: todayISO(), dateStyle: "mdy", dateAlign: "left", salutation: "Sir/Madam:", sigs: defaultSigs("outgoing") } });
+export const startOutgoing = (letter, task) => {
+  cur = blank();
+  if (letter) { cur.letterId = letter.id; cur.data.toOffice = letter.from || ""; cur.data.subject = "Re: " + (letter.subject || ""); }
+  if (task) { cur.taskId = task.id; cur.data.subject = task.title || ""; }
+};
 export const openOutgoing = d => {
   const saved = JSON.parse(JSON.stringify(d.data || {}));
-  cur = { id: d.id, letterId: d.letterId || "", data: Object.assign(blank().data, saved) };
+  cur = { id: d.id, letterId: d.letterId || "", taskId: d.taskId || "", data: Object.assign(blank().data, saved) };
   cur.data.sigs = saved.sigs ? normSigs(saved.sigs) : legacySigs("outgoing", saved);          // an older letter keeps the signature it always had
 };
 
@@ -86,7 +91,7 @@ function render(sec, { user, letters, go }) {
   };
   async function save() {
     msg.textContent = "Saving...";
-    try { cur.id = await saveDocument({ id: cur.id, kind: "other", letterId: cur.letterId, title: (d.subject || "Untitled letter").trim(), data: d }, user); msg.textContent = "Saved."; return true; }
+    try { cur.id = await saveDocument({ id: cur.id, kind: "other", letterId: cur.letterId, taskId: cur.taskId, title: (d.subject || "Untitled letter").trim(), data: d }, user); msg.textContent = "Saved."; return true; }
     catch (err) { msg.textContent = err.code === "permission-denied" ? "Your account is not allowed to do that." : "Could not save (" + (err.code || err.message) + ")."; return false; }
   }
   q("#oSave").onclick = save;

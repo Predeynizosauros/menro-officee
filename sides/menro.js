@@ -5,7 +5,6 @@ import { reportPage } from "../extras/report.js";
 import { tvPage } from "../extras/tv.js";
 import { prPage } from "../extras/pr.js";
 import { nestPage } from "../extras/nests.js";
-import { satisfactionPage } from "../extras/feedback.js";
 import { payrollPage } from "../extras/payroll.js";
 import { budgetPage } from "../extras/budget.js";
 import { documentsPage } from "../extras/documents.js";
@@ -16,6 +15,7 @@ import { signatoriesPage } from "../extras/signatories.js";
 import { inventoryPage } from "../extras/inventory.js";
 import { trackPage } from "../extras/track.js";
 import { wipePage } from "../extras/wipe.js";
+import { tasksPage } from "../extras/tasks.js";
 
 // same colors the status badges already use in style.css
 const STATUS_COLORS = { "For Review": "#c99a46", "For Inspection": "#628aa5", "Done": "#52876a", "Archive": "#929c95" };
@@ -175,7 +175,8 @@ export const pages = [
 ];
 pages.push(trackPage);
 pages.push(schedulePage);
-pages.push(prPage, nestPage, satisfactionPage, payrollPage, budgetPage, documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
+pages.push(prPage, nestPage, payrollPage, budgetPage, documentsPage, inspectionPage, outgoingPage, reportPage, tvPage);
 pages.push(signatoriesPage);
 pages.push(inventoryPage);
 pages.push(wipePage);
+pages.push(tasksPage);
