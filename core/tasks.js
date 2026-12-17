@@ -5,6 +5,7 @@
 // (The old "tasks" collection name is skipped on purpose, in case anything was ever saved there.)
 import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, setDoc, updateDoc, getDoc, query, where, arrayUnion } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { softDelete } from "./trash.js";
 
 const COL = "taskFlow";
 const str = v => String(v || "");
@@ -31,11 +32,11 @@ export const DOC_KIND = { inspection: "inspection", outgoing: "other", report: "
 //   comments     = [{ by, at, text }], added one at a time
 //   docType      = the document the task needs ("inspection", "outgoing", "report", or "" for none)
 export const STAGE_LABEL = {
-  Monitoring: "Monitoring (Jean)",
+  Monitoring: "Monitoring (Approval)",
   "With assignee": "With the assigned person",
   "For checking": "For MENRO checking",
   Returned: "Returned for fixes",
-  "For archiving": "For archiving (Jean)",
+  "For archiving": "For archiving (Approval)",
   Archived: "Archived"
 };
 
@@ -67,7 +68,7 @@ export function waitingOn(t, user) {
 export const holder = t =>
   t.stage === "For checking" ? "Sir JC"
   : t.stage === "With assignee" ? (t.assignedTo || "the assigned person")
-  : "Jean";
+  : "Approval";
 
 // ---- reading ----
 // Sir JC and Jean see every task. Everyone else only gets the tasks given to them.
@@ -76,7 +77,7 @@ export function watchTasks(user, ok, fail) {
   const all = collection(db, COL);
   const q = user.role === "menro" || user.role === "approval" ? all : query(all, where("assignedTo", "==", user.name));
   return onSnapshot(q, s => {
-    const list = s.docs.map(d => ({ ...d.data(), id: d.id }));
+    const list = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(task => !task.deleted);
     list.sort((a, b) => str(b.updatedAt).localeCompare(str(a.updatedAt)));
     ok(list);
   }, fail || console.error);
@@ -133,4 +134,12 @@ export async function addComment(t, text, user) {
   const clean = str(text).trim().slice(0, 500);
   if (!clean) throw new Error("no-text");
   await updateDoc(ref, { comments: arrayUnion({ by: user.name, at: new Date().toISOString(), text: clean }) });
+}
+
+// Moves a task to Trash. Only Sir JC may delete tasks.
+export async function deleteTask(t, user) {
+  if (user.role !== "menro") throw new Error("not-allowed-now");
+  const ref = doc(db, COL, t.id), snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error("This task no longer exists.");
+  await softDelete("task", t.id, user);
 }

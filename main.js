@@ -8,10 +8,11 @@ import { watchDocuments, loadSigDefaults } from "./core/documents.js";
 import { watchPRs } from "./core/pr.js";
 import { watchNests } from "./core/nests.js";
 import { watchWorkers } from "./core/attendance.js";
-import { watchPayrolls, watchBudgets, watchAmounts } from "./core/payroll.js";
+import { watchPayrolls, watchAmounts, watchPayrollLines } from "./core/payroll.js";
 import { watchBudgetLines, watchBudgetExpenses } from "./core/budget.js";
 import { watchInventory, watchTrucks } from "./core/inventory.js";
 import { watchTasks } from "./core/tasks.js";                                   // NEW
+import { messagesPage, resetMessaging } from "./extras/messages.js";
 import { createAlerts } from "./core/alerts.js";
 import * as attendance from "./sides/attendance.js";
 import * as payroll from "./sides/payroll.js";
@@ -28,12 +29,16 @@ const NAV_GROUPS = {
   receiving: [["Letters", ["new", "all"]]],
   approval: [["Letter review", ["new", "fwd", "all", "archive", "track"]], ["Office", ["sched", "tasks"]]],                                   // NEW: tasks
   archiving: [["Document workflow", ["ready", "inspection", "track", "outgoing", "report"]], ["Records", ["docs", "archive"]], ["Monitoring", ["nests", "inventory"]], ["Tasks", ["tasks"]]],   // NEW: Tasks group
-  menro: [["Letters", ["dash", "final", "all", "archive", "track"]], ["Office", ["sched", "tasks", "pr", "nests", "inventory", "payroll", "budget", "tv", "wipe"]], ["Documents", ["docs", "inspection", "outgoing", "report", "signatories"]], ["Staff", ["att", "workers", "summary"]]],   // NEW: tasks
+  menro: [["Letters", ["dash", "final", "all", "archive", "track"]], ["Office", ["sched", "tasks", "pr", "nests", "inventory", "payroll", "budget", "tv", "trash"]], ["Documents", ["docs", "inspection", "outgoing", "report", "signatories"]], ["Staff", ["att", "workers", "summary"]]],   // NEW: tasks
   tv: [["Display", ["tv"]]],
   pr: [["Purchasing", ["pr"]], ["Budget", ["budget"]], ["Tasks", ["tasks"]]],                                                               // NEW: Tasks group
   attendance: [["Staff", ["att", "workers", "summary"]], ["Payroll", ["payroll"]]],
-  payroll: [["Payroll", ["payroll"]], ["Tasks", ["tasks"]]]                                                                                 // NEW: Tasks group
+  payroll: [["Payroll", ["payroll", "trash"]], ["Tasks", ["tasks"]]]                                                                                 // NEW: Tasks group
 };
+Object.keys(SIDES).filter(role => role !== "tv").forEach(role => {
+  SIDES[role].pages.push(messagesPage);
+  NAV_GROUPS[role].push(["Messaging", ["messages"]]);
+});
 // sections that start closed (by title). Roles not listed here start with everything open.
 const START_SHUT = { menro: ["Documents", "Staff"] };
 // CJ has the same side as Jayson, but no nest monitoring and no inventory. The Firestore rules block it too.
@@ -48,7 +53,7 @@ const TASK_ROLES = ["menro", "approval", "archiving", "pr", "payroll"];
 // When a live listener fails, this prints WHICH one it was (for example "BLOCKED: nests permission-denied").
 const bad = name => err => console.error("BLOCKED:", name, err && (err.code || err.message));
 const nav = document.getElementById("nav"), main = document.getElementById("main"), who = document.getElementById("who"), box = document.getElementById("loginBox");
-let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], budgets = [], amounts = [], payrollError = "", budgetLines = [], budgetExpenses = [], feedback = [], stopWork = null, stopPayroll = null, stopBudget = null, stopAmount = null, stopBLines = null, stopBExp = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null, lastId = null, lettersReady = false, docsReady = false;
+let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], amounts = [], payrollLines = [], payrollError = "", budgetLines = [], budgetExpenses = [], feedback = [], stopWork = null, stopPayroll = null, stopAmount = null, stopPLines = null, stopBLines = null, stopBExp = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null, lastId = null, lettersReady = false, docsReady = false;
 let inventory = [], trucks = [], stopInv = null, stopTruck = null;
 let tasks = [], stopTask = null, tasksReady = false;                              // NEW
 
@@ -76,8 +81,15 @@ function draw(fromData) {
   if (l) renderDetail(sec, l, me, () => { openId = null; draw(); });
   else {
     openId = null;
-    const context = { user: me, letters, events, documents, prs, nests, workers, payrolls, budgets, amounts, payrollError, budgetLines, budgetExpenses, feedback, inventory, trucks, tasks, go };   // NEW: tasks
+    const context = { user: me, letters, events, documents, prs, nests, workers, payrolls, amounts, payrollLines, payrollError, budgetLines, budgetExpenses, feedback, inventory, trucks, tasks, go };   // NEW: tasks
     context.onPayrollCreated = batch => { payrolls = [batch, ...payrolls.filter(item => item.id !== batch.id)]; context.payrolls = payrolls; };
+    context.onPayrollDeleted = batch => {
+      payrolls = payrolls.filter(item => item.id !== batch.id);
+      amounts = amounts.filter(item => item.id !== batch.id);
+      context.payrolls = payrolls;
+      context.amounts = amounts;
+      pushTv();
+    };
     context.redraw = () => draw();      // lets a page redraw itself with the newest data (used by Budget monitoring)
     page.render(sec, context);
   }
@@ -95,6 +107,7 @@ function draw(fromData) {
 }
 
 onUser(u => {
+  resetMessaging();
   if (stop) { stop(); stop = null; }
   if (stopEv) { stopEv(); stopEv = null; }
   if (stopDoc) { stopDoc(); stopDoc = null; }
@@ -105,14 +118,14 @@ onUser(u => {
   if (stopTask) { stopTask(); stopTask = null; }                                  // NEW
   if (stopWork) { stopWork(); stopWork = null; }
   if (stopPayroll) { stopPayroll(); stopPayroll = null; }
-  if (stopBudget) { stopBudget(); stopBudget = null; }
   if (stopAmount) { stopAmount(); stopAmount = null; }
+  if (stopPLines) { stopPLines(); stopPLines = null; }
   if (stopBLines) { stopBLines(); stopBLines = null; }
   if (stopBExp) { stopBExp(); stopBExp = null; }
-  alerts.reset(); lettersReady = false; docsReady = false; tasksReady = false;
+  alerts.reset(); lettersReady = false; docsReady = false; tasksReady = false; payrollLines = [];
   closeTV(); document.body.classList.toggle("tv-only", !!u && u.role === "tv");
   me = u; box.hidden = !!u;
-  if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; documents = []; payrolls = []; budgets = []; amounts = []; payrollError = ""; budgetLines = []; budgetExpenses = []; inventory = []; trucks = []; tasks = []; return; }   // NEW: tasks = []
+  if (!u) { nav.innerHTML = ""; main.innerHTML = ""; who.innerHTML = ""; letters = []; documents = []; payrolls = []; amounts = []; payrollError = ""; budgetLines = []; budgetExpenses = []; inventory = []; trucks = []; tasks = []; return; }   // NEW: tasks = []
   console.log("Logged in as:", u.email, "| role:", u.role);      // helps to check that the TV account really has the tv role
   lettersReady = !LETTER_ROLES.includes(u.role); docsReady = !DOC_ROLES.includes(u.role);      // NEW: see LETTER_ROLES above
   const side = SIDES[u.role];
@@ -141,11 +154,13 @@ onUser(u => {
     payrolls = []; payrollError = "";
     stopPayroll = watchPayrolls(x => { payrolls = x; payrollError = ""; pushTv(); draw(true); }, err => { payrollError = err.code || err.message; bad("payrollTracking")(err); draw(); });
   }
-  // amounts and the yearly budget (Alan and Sir JC only)
+  // payroll amounts (Alan and Sir JC only)
   if (["menro", "payroll", "attendance"].includes(u.role)) {
-    budgets = []; amounts = [];
+    amounts = [];
     stopAmount = watchAmounts(x => { amounts = x; draw(true); }, bad("payrollAmounts"));
-    stopBudget = watchBudgets(x => { budgets = x; draw(true); }, bad("payrollBudgets"));
+  }
+  if (u.role === "payroll") {
+    stopPLines = watchPayrollLines(x => { payrollLines = x; draw(true); }, bad("budgetLines (payroll)"));
   }
   // budget monitoring: budget lines and the expenses logged against them (Sir JC and Zeus only)
   if (["menro", "pr"].includes(u.role)) {

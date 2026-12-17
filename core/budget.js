@@ -1,6 +1,5 @@
-// core/budget.js - yearly budget lines. Each line has a budget amount and a "breakdown" list (name + amount).
-// "used" is the total of the breakdown. Sir JC can change everything on a line. Zeus can only add/remove breakdown entries.
-// (The older expense-log functions at the bottom are kept but the Budget page no longer shows them.)
+// core/budget.js - yearly budget lines. Each line has a budget amount, a "breakdown" list (name + amount) and a history.
+// "used" is the total of the breakdown entries that are not voided. PR and payroll charges are managed at their source.
 import { db, auth } from "./firebase.js";
 import {
   collection, onSnapshot, doc, runTransaction, updateDoc, addDoc, deleteDoc,
@@ -11,10 +10,10 @@ import { parseAmount } from "./payroll.js";
 export const BUDGET_FUNDS = [
   { id: "general", label: "General fund" },
   { id: "df", label: "20% Development Fund" },
-  { id: "trust", label: "CALAMITY FUND (5%)" }
+  { id: "trust", label: "TRUST FUND (5%)" }
 ];
 
-// Standard starting lines used when setting up a new budget year.
+// Starting lines, taken from the BUDGET 2026 and 20% DF sheets of the Excel file.
 // "Other General Services" was removed on purpose. The Trust Fund has no starting lines.
 export const SEED_LINES = [
   { fund: "general", name: "Travelling Expenses - Local", code: "5-02-01-010", amount: 35000 },
@@ -46,6 +45,7 @@ const validYear = y => Number.isInteger(y) && y >= 2020 && y <= 2100;
 const validDate = d => /^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(d);
 const myEmail = () => auth.currentUser?.email || "";
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+export const peso = n => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(Number(n) || 0);
 
 export const canSetBudget = user => user.role === "menro";
 export const canSetUsed = user => user.role === "menro" || user.role === "pr";
@@ -75,7 +75,24 @@ function cleanExpense(data) {
 }
 
 const usedOf = line => Number(line.used) || 0;
-export const entriesOf = line => (Array.isArray(line.breakdown) ? line.breakdown : []);
+export const entriesOf = line => (Array.isArray(line.breakdown) ? line.breakdown : []);           // every entry, voided ones too
+export const activeEntries = line => entriesOf(line).filter(e => !e.voided);
+export const historyOf = line => (Array.isArray(line.history) ? line.history : []);
+const MAX_HISTORY = 200;                                                                           // the newest 200 changes are kept per line
+
+// the history list with one more entry (also used by core/pr.js)
+export const addHistory = (line, user, type, note, t) => [...historyOf(line), { at: t, by: user.name, type, note: String(note || "").slice(0, 300) }].slice(-MAX_HISTORY);
+
+// the changes that void one entry: it stays in the list (marked), Used goes down, and it is written in the history. null if it is not active.
+export function voidPatch(line, entryId, reason, user, t) {
+  const list = entriesOf(line), e = list.find(x => x.id === entryId && !x.voided);
+  if (!e) return null;
+  return {
+    breakdown: list.map(x => x.id === entryId ? { ...x, voided: true, voidReason: String(reason || "").slice(0, 200), voidedBy: user.name, voidedAt: t } : x),
+    used: Math.max(0, round2(usedOf(line) - (Number(e.amount) || 0))),
+    history: addHistory(line, user, "Entry voided", e.name + " (" + peso(e.amount) + "): " + reason, t)
+  };
+}
 
 // budget, used and remaining for one year, split by fund
 export function budgetSummary(year, lines) {
@@ -114,8 +131,10 @@ export async function saveLine({ year, fund, name, code, amount, used }, user) {
   const clean = text(name, "budget line name", 200, true);
   const now = new Date().toISOString();
   const ref = doc(db, "budgetLines", lineIdOf({ year, fund, name: clean }));
+  const total = parseAmount(amount);
   const data = {
-    year, fund, name: clean, code: text(code, "account code", 60, false), amount: parseAmount(amount), used: parseUsed(used), breakdown: [],
+    year, fund, name: clean, code: text(code, "account code", 60, false), amount: total, used: parseUsed(used), breakdown: [],
+    history: [{ at: now, by: user.name, type: "Created", note: "Budget " + peso(total) }],
     createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now
   };
   await runTransaction(db, async transaction => {
@@ -124,63 +143,38 @@ export async function saveLine({ year, fund, name, code, amount, used }, user) {
   });
 }
 
-// Sir JC: change the name, code and budget. (Used is changed through the breakdown.)
+// Sir JC: change the name, code and budget. What changed is written in the history. (Used follows the breakdown.)
 export async function updateLine(line, { name, code, amount }, user) {
   if (!canSetBudget(user)) throw refuse();
-  await updateDoc(doc(db, "budgetLines", line.id), {
-    name: text(name, "budget line name", 200, true),
-    code: text(code, "account code", 60, false),
-    amount: parseAmount(amount),
-    updatedBy: user.name, updatedAt: new Date().toISOString()
+  const next = { name: text(name, "budget line name", 200, true), code: text(code, "account code", 60, false), amount: parseAmount(amount) };
+  const ref = doc(db, "budgetLines", line.id);
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("This budget line no longer exists.");
+    const cur = snap.data(), diffs = [];
+    if (cur.name !== next.name) diffs.push("Name: " + cur.name + " \u2192 " + next.name);
+    if ((cur.code || "") !== next.code) diffs.push("Code: " + (cur.code || "(none)") + " \u2192 " + (next.code || "(none)"));
+    if (Number(cur.amount) !== next.amount) diffs.push("Budget: " + peso(cur.amount) + " \u2192 " + peso(next.amount));
+    if (!diffs.length) return;
+    const t = new Date().toISOString();
+    tx.update(ref, { ...next, history: addHistory(cur, user, "Edited", diffs.join("; "), t), updatedBy: user.name, updatedAt: t });
   });
 }
 
+// A line with money records is never deleted (edit it instead). Only an empty line can go.
 export async function deleteLine(line, user) {
   if (!canSetBudget(user)) throw refuse();
-  await deleteDoc(doc(db, "budgetLines", line.id));
+  const ref = doc(db, "budgetLines", line.id);
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) return;
+    const cur = snap.data();
+    if (usedOf(cur) > 0 || entriesOf(cur).length) throw new Error("This line has money records, so it cannot be deleted. Edit it instead, or void its entries.");
+    tx.delete(ref);
+  });
 }
 
-export async function deleteBudgetYear(year, user) {
-  if (!canSetBudget(user)) throw refuse();
-  if (!Number.isInteger(year)) throw new Error("Choose a valid year.");
-
-  const [lineSnap, expenseSnap, prSnap] = await Promise.all([
-    getDocs(query(collection(db, "budgetLines"), where("year", "==", year))),
-    getDocs(query(collection(db, "budgetExpenses"), where("year", "==", year))),
-    getDocs(collection(db, "purchaseRequests"))
-  ]);
-
-  const refs = [
-    ...lineSnap.docs.map(item => item.ref),
-    ...expenseSnap.docs.map(item => item.ref)
-  ];
-  for (let i = 0; i < refs.length; i += 400) {
-    const batch = writeBatch(db);
-    refs.slice(i, i + 400).forEach(ref => batch.delete(ref));
-    await batch.commit();
-  }
-
-  const chargedPRs = prSnap.docs.filter(item => item.data().charge?.year === year);
-  for (let i = 0; i < chargedPRs.length; i += 400) {
-    const batch = writeBatch(db);
-    chargedPRs.slice(i, i + 400).forEach(item => {
-      const data = item.data(), now = new Date().toISOString();
-      batch.update(item.ref, {
-        charge: null,
-        updatedBy: user.name,
-        updatedAt: now,
-        history: [...(Array.isArray(data.history) ? data.history : []), {
-          at: now, by: user.name, type: "Charge removed", from: "", to: "",
-          note: "Removed after deleting the " + year + " budget"
-        }]
-      });
-    });
-    await batch.commit();
-  }
-  return refs.length + chargedPRs.length;
-}
-
-// ---- breakdown: add or remove one named entry; "used" always follows ----
+// ---- breakdown: add, edit or void one named entry; "used" always follows ----
 
 export async function addUsedEntry(line, { name, amount }, user) {
   if (!canSetUsed(user)) throw refuse();
@@ -191,28 +185,71 @@ export async function addUsedEntry(line, { name, amount }, user) {
   await runTransaction(db, async tx => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error("This budget line no longer exists.");
-    const cur = snap.data(), list = entriesOf(cur);
-    const t = new Date().toISOString();
+    const cur = snap.data(), t = new Date().toISOString();
     tx.update(ref, {
-      breakdown: [...list, { id: newId(), name: label, amount: n, at: t, by: user.name }],
+      breakdown: [...entriesOf(cur), { id: newId(), name: label, amount: n, at: t, by: user.name }],
       used: round2(usedOf(cur) + n),
+      history: addHistory(cur, user, "Entry added", label + " (" + peso(n) + ")", t),
       updatedBy: user.name, updatedAt: t
     });
   });
 }
 
-export async function removeUsedEntry(line, entryId, user) {
+export async function editUsedEntry(line, entryId, { name, amount }, user) {
+  if (!canSetUsed(user)) throw refuse();
+  const label = text(name, "name", 120, true);
+  const n = parseAmount(amount);
+  if (!(n > 0)) throw new Error("Enter an amount greater than zero.");
+  const ref = doc(db, "budgetLines", line.id);
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("This budget line no longer exists.");
+    const cur = snap.data(), list = entriesOf(cur), e = list.find(x => x.id === entryId);
+    if (!e || e.voided) throw new Error("This entry is not active any more.");
+    if (e.prId || e.payId) throw new Error("This entry comes from a PR or a payroll batch. Change it there.");
+    if (label === e.name && n === Number(e.amount)) return;
+    const t = new Date().toISOString();
+    tx.update(ref, {
+      breakdown: list.map(x => x.id === entryId ? { ...x, name: label, amount: n, editedBy: user.name, editedAt: t } : x),
+      used: Math.max(0, round2(usedOf(cur) - (Number(e.amount) || 0) + n)),
+      history: addHistory(cur, user, "Entry edited", e.name + " (" + peso(e.amount) + ") \u2192 " + label + " (" + peso(n) + ")", t),
+      updatedBy: user.name, updatedAt: t
+    });
+  });
+}
+
+export async function voidUsedEntry(line, entryId, reason, user) {
+  if (!canSetUsed(user)) throw refuse();
+  const why = text(reason, "reason", 200, true);
+  const ref = doc(db, "budgetLines", line.id);
+  await runTransaction(db, async tx => {
+    const snap = await tx.get(ref);
+    if (!snap.exists()) throw new Error("This budget line no longer exists.");
+    const cur = snap.data(), e = entriesOf(cur).find(x => x.id === entryId);
+    if (!e || e.voided) throw new Error("This entry is not active any more.");
+    if (e.prId || e.payId) throw new Error("This entry comes from a PR or a payroll batch. Change it there.");
+    const t = new Date().toISOString();
+    tx.update(ref, { ...voidPatch(cur, entryId, why, user, t), updatedBy: user.name, updatedAt: t });
+  });
+}
+
+export async function deleteUsedEntry(line, entryId, user) {
   if (!canSetUsed(user)) throw refuse();
   const ref = doc(db, "budgetLines", line.id);
   await runTransaction(db, async tx => {
     const snap = await tx.get(ref);
     if (!snap.exists()) throw new Error("This budget line no longer exists.");
     const cur = snap.data(), list = entriesOf(cur), e = list.find(x => x.id === entryId);
-        if (e.prId) throw new Error("This entry comes from a PR. Remove the charge in the PR page.");
+    if (!e) throw new Error("This breakdown entry no longer exists.");
+    if (e.prId || e.payId) throw new Error("This entry comes from a PR or a payroll batch. Change it there.");
+    const t = new Date().toISOString();
+    const activeAmount = e.voided ? 0 : (Number(e.amount) || 0);
     tx.update(ref, {
       breakdown: list.filter(x => x.id !== entryId),
-      used: Math.max(0, round2(usedOf(cur) - (Number(e.amount) || 0))),
-      updatedBy: user.name, updatedAt: new Date().toISOString()
+      used: Math.max(0, round2(usedOf(cur) - activeAmount)),
+      history: addHistory(cur, user, "Entry deleted", e.name + " (" + peso(e.amount) + ")" + (e.voided ? " (previously voided)" : ""), t),
+      updatedBy: user.name,
+      updatedAt: t
     });
   });
 }
@@ -231,6 +268,7 @@ export async function seedLines(year, user) {
     if (have.has(id)) return;
     batch.set(doc(db, "budgetLines", id), {
       year, fund: s.fund, name: s.name, code: s.code, amount: s.amount, used: 0, breakdown: [],
+      history: [{ at: now, by: user.name, type: "Created", note: "From the starting list. Budget " + peso(s.amount) }],
       createdBy: user.name, createdAt: now, updatedBy: user.name, updatedAt: now
     });
     added++;

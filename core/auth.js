@@ -6,6 +6,7 @@ import { onAuthStateChanged, signInWithEmailAndPassword, signOut } from "https:/
 export const ACCOUNTS = {
   "jem@menro.test":    { name: "Jem",    role: "receiving", label: "Receiving" },
   "jean@menro.test":   { name: "Jean",   role: "approval",  label: "Approval" },
+  "raiza@menro.test":  { name: "Raiza",  role: "approval",  label: "Approval" },
   "jayson@menro.test": { name: "Jayson", role: "archiving", label: "Archiving" },
   "cj@menro.test":     { name: "CJ",     role: "archiving", label: "Archiving" },   // same letter work as Jayson, but no nests or inventory (see main.js and firestore.rules)
   "jc@menro.test":     { name: "Sir JC", role: "menro",     label: "MENRO" },

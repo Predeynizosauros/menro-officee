@@ -16,7 +16,7 @@ const STEPS = ["Drafting", "For MENRO", "For Admin", "For Mayor", "Sent"];     /
 const SHORT = ["Drafting", "MENRO check", "Admin", "Mayor's copy", "Sent"];     // what is written under each step
 const owner = d => d.createdBy || "Jayson";                                      // old documents have no owner
 // who has the letter right now
-const holder = d => ({ Drafting: owner(d), Returned: owner(d), "For MENRO": "Sir JC", "For Admin": "Jean", "For Mayor": owner(d) })[d.stage] || "";
+const holder = d => ({ Drafting: owner(d), Returned: owner(d), "For MENRO": "Sir JC", "For Admin": "Approval", "For Mayor": owner(d) })[d.stage] || "";
 const days = iso => { const t = Date.parse(iso || ""); return isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 864e5)); };
 
 function steps(d) {

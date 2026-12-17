@@ -16,6 +16,7 @@ import { inventoryPage } from "../extras/inventory.js";
 import { trackPage } from "../extras/track.js";
 import { wipePage } from "../extras/wipe.js";
 import { tasksPage } from "../extras/tasks.js";
+import { trashPage } from "../extras/trash.js";
 
 // same colors the status badges already use in style.css
 const STATUS_COLORS = { "For Review": "#c99a46", "For Inspection": "#628aa5", "Done": "#52876a", "Archive": "#929c95" };
@@ -180,3 +181,4 @@ pages.push(signatoriesPage);
 pages.push(inventoryPage);
 pages.push(wipePage);
 pages.push(tasksPage);
+pages.push(trashPage);

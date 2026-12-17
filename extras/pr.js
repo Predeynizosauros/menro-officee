@@ -119,8 +119,7 @@ function detail(sec, ctx, pr, again) {
     try { await updatePR(pr, to, note, user); } catch (err) { msg.textContent = errText(err); q("#prUpdate").disabled = false; }
   };
   if (q("#prDel")) q("#prDel").onclick = async () => {
-    if (!confirm("Delete this " + word + " and its pages?" + (ch ? " Its charge is also removed from the budget line." : "") + " This cannot be undone.")) return;
-    try { await deletePR(pr, user); st.open = null; again(); } catch (err) { msg.textContent = errText(err); }
+    if (!confirm("Move this " + word + " to the trash?" + (ch ? " Its charge is removed from the budget line." : "") + " You can restore it from the Trash for 30 days.")) return;    try { await deletePR(pr, user); st.open = null; again(); } catch (err) { msg.textContent = errText(err); }
   };
   const show = list => {
     if (!box.isConnected) return;

@@ -8,7 +8,7 @@
 // A task can need a document (inspection letter, outgoing letter, activity report). Sir JC picks it when he makes the task.
 // Jayson or CJ, the person the task is assigned to, then gets a button to make that document with the task attached.
 import { page, esc } from "../core/ui.js";
-import { ASSIGNEES, DOC_TYPES, STAGE_LABEL, canMove, isAssignee, waitingOn, holder, createTask, moveTask, addComment } from "../core/tasks.js";
+import { ASSIGNEES, DOC_TYPES, STAGE_LABEL, canMove, isAssignee, waitingOn, holder, createTask, moveTask, addComment, deleteTask } from "../core/tasks.js";
 import { startNew, openDoc } from "./inspection.js";
 import { startOutgoing, openOutgoing } from "./outgoing.js";
 import { startReport, openReport } from "./report.js";
@@ -37,11 +37,11 @@ function actionsHtml(t, user) {
   let inner = "";
   if (canMove(t, "With assignee", user)) inner += btn("toAssignee", t.stage === "Returned" ? `Send back to ${who} to fix` : `Send to ${who}`);
   if (canMove(t, "For checking", user)) inner += btn("toCheck", "Send to Sir JC for checking", " alt");
-  if (canMove(t, "Monitoring", user)) inner += btn("done", "Report done: send back to Jean");
+  if (canMove(t, "Monitoring", user)) inner += btn("done", "Report done: send back to Approval");
   if (canMove(t, "Archived", user)) inner += btn("archive", "Archive");
   let box = "";
   if (canMove(t, "Returned", user)) box = `<label class="fl1">Note for ${who} (required if you send it back)<textarea data-note data-typed rows="2" maxlength="500"></textarea></label>`
-    + `<div class="tk-btns">${btn("return", `Needs fixes: return it`, " alt")}${btn("okay", "Okay: send to Jean for archiving")}</div>`;
+    + `<div class="tk-btns">${btn("return", `Needs fixes: return it`, " alt")}${btn("okay", "Okay: send to Approval for archiving")}</div>`;
   else if (inner) box = `<div class="tk-btns">${inner}</div>`;
   return box;
 }
@@ -80,6 +80,8 @@ function cardHtml(t, user, docs = []) {
     ? `<p class="tk-note"><b>Sir JC's note:</b> ${esc(t.stageNote)}</p>` : "";
   const last = ev && ev.from
     ? `<p class="tk-last">Last move: ${esc(ev.by)} sent it to "${esc(STAGE_LABEL[ev.to] || ev.to)}" on ${esc(when(ev.at))}.</p>` : "";
+  const deleteButton = user.role === "menro"
+    ? `<button type="button" class="btn alt lw-danger" data-act="delete">Delete task</button>` : "";
   return `<article class="tk-card" data-task="${esc(t.id)}" data-s="${esc(t.stage)}">
     <div class="tk-top" data-flag="${esc(t.id)}">
       <div class="tk-head"><div class="tk-title">${esc(t.title || "(no name)")}</div>
@@ -88,6 +90,7 @@ function cardHtml(t, user, docs = []) {
     </div>
     <div class="tk-meta"><span>With: <b>${archived ? "nobody (archived)" : esc(holder(t))}</b></span>${age ? `<span class="tk-age${days >= LATE_DAYS ? " late" : ""}">${age}</span>` : ""}</div>
     ${note}${last}${docHtml(t, user, docs)}${actionsHtml(t, user)}${commentsHtml(t, user)}
+    ${deleteButton ? `<div class="tk-btns" style="margin-top:12px">${deleteButton}</div>` : ""}
   </article>`;
 }
 
@@ -98,9 +101,9 @@ const TO = { toAssignee: "With assignee", toCheck: "For checking", done: "Monito
 const DONE = {
   toAssignee: t => `Sent to ${t.assignedTo}.`,
   toCheck: () => "Sent to Sir JC for checking.",
-  done: () => "Report sent back to Jean.",
-  return: t => `Returned with your note. Jean will send it to ${t.assignedTo}.`,
-  okay: () => "Okay. It goes to Jean for archiving.",
+  done: () => "Report sent back to Approval.",
+  return: t => `Returned with your note. Approval will send it to ${t.assignedTo}.`,
+  okay: () => "Okay. It goes to Approval for archiving.",
   archive: () => "Task archived."
 };
 const failText = err =>
@@ -125,16 +128,16 @@ export const tasksPage = {
     const rest = tasks.filter(t => !waitingOn(t, user) && t.stage !== "Archived").sort(byNew);
     const arch = tasks.filter(t => t.stage === "Archived").sort(byNew).slice(0, SHOW_MAX);
 
-    const sub = user.role === "menro" ? "Make a task and send it to Jean. She follows it up until the report is ready for your check."
+    const sub = user.role === "menro" ? "Make a task and send it to Approval. They follow it up until the report is ready for your check."
       : user.role === "approval" ? "Follow each task, send it to the assigned person, and pass the finished report to Sir JC."
-      : "Tasks given to you. When your report is done, tap Report done and it goes back to Jean.";
+      : "Tasks given to you. When your report is done, tap Report done and it goes back to Approval.";
 
     const form = user.role === "menro"
       ? `<div class="card"><h3>New task</h3><div class="tk-new">
            <label class="fl1">Activity name<input id="tkTitle" data-typed maxlength="120" placeholder="Example: Coastal clean-up report"></label>
            <label class="fl1">Assigned to<select id="tkWho"><option value="">Choose...</option>${ASSIGNEES.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
            <label class="fl1">Document needed (optional)<select id="tkDoc"><option value="">No document</option>${Object.entries(DOC_TYPES).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("")}</select></label>
-           <button type="button" class="btn" id="tkAdd">Send to Jean</button></div></div>`
+           <button type="button" class="btn" id="tkAdd">Send to Approval</button></div></div>`
       : "";
     const msg = Date.now() - flash.at < 8000 && flash.text ? `<p class="tk-msg" role="status">${esc(flash.text)}</p>` : "";
 
@@ -152,7 +155,7 @@ export const tasksPage = {
       add.disabled = true;
       try { await createTask({ title, assignedTo: who, docType }, user); }
       catch (err) { add.disabled = false; say(failText(err)); redraw(); return; }
-      say("Task made and sent to Jean.");
+      say("Task made and sent to Approval.");
       redraw();
     };
 
@@ -188,6 +191,27 @@ export const tasksPage = {
         catch (err) { buttons.forEach(x => { x.disabled = false; }); say(failText(err)); redraw(); return; }
         box.value = "";
         say("Comment added.");
+        redraw();
+        return;
+      }
+
+      if (act === "delete") {
+        if (!confirm("Move this task to Trash? You can restore it for 30 days.")) return;
+        buttons.forEach(x => { x.disabled = true; });
+        try { await deleteTask(t, user); }
+        catch (err) {
+          console.error("Could not move task to Trash:", err);
+          buttons.forEach(x => { x.disabled = false; });
+          const message = document.createElement("p");
+          message.className = "tk-msg";
+          message.setAttribute("role", "alert");
+          message.textContent = err.code === "permission-denied"
+            ? "Firestore rules blocked moving this task to Trash. Check the taskFlow update rules."
+            : failText(err);
+          card.appendChild(message);
+          return;
+        }
+        say("Task moved to Trash.");
         redraw();
         return;
       }

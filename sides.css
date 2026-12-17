@@ -229,6 +229,29 @@ body.tv-only .side, body.tv-only #main{display:none}
 /* the counter screen for clients */
 .kiosk{position:fixed;inset:0;z-index:55000;display:grid;place-items:center;overflow:auto;padding:24px;background:linear-gradient(160deg,#18392f,#23483b);color:#fff;font-family:"Segoe UI",Arial,sans-serif}
 .kbox{width:min(100%,760px);text-align:center}
+.msg-tabs{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 14px}
+.msg-contact{max-width:420px;margin:0 0 14px}
+.msg-card{padding:0;overflow:hidden}
+.msg-history{min-height:220px;max-height:58vh;overflow:auto;padding:18px 20px}
+.msg-stream{display:flex;flex-direction:column;gap:12px}
+.msg-row{display:flex;justify-content:flex-start}
+.msg-row.mine{justify-content:flex-end}
+.msg-bubble{max-width:min(78%,620px);padding:10px 13px;border:1px solid var(--line);border-radius:12px 12px 12px 3px;background:#f7f9f6;overflow-wrap:anywhere}
+.msg-row.mine .msg-bubble{border-color:#d5e4d8;border-radius:12px 12px 3px 12px;background:var(--pine-tint)}
+.msg-bubble p{margin:0;white-space:pre-wrap}
+.msg-bubble small{display:block;margin-top:5px;color:var(--muted);font-size:10px;text-align:right}
+.msg-compose{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:end;gap:10px;padding:14px 18px;border-top:1px solid var(--line)}
+.msg-compose textarea{min-height:44px;max-height:160px}
+.msg-compose button:disabled{opacity:.6;cursor:wait}
+.msg-status{min-height:18px;margin:0;padding:0 18px;color:var(--red);font-size:12px}
+.msg-status:empty{display:none}
+.msg-card>.note{display:block;padding:8px 18px 14px}
+@media(max-width:600px){
+  .msg-history{max-height:55vh;padding:14px 12px}
+  .msg-bubble{max-width:90%}
+  .msg-compose{grid-template-columns:1fr;padding:12px}
+  .msg-compose button{justify-self:end}
+}
 .kbox h1{margin:0 0 8px;font-size:clamp(26px,4.2vw,46px);line-height:1.2}
 .ksub{margin:0 0 26px;color:#b9cdbf;font-size:clamp(15px,2vw,22px)}
 .kst{display:flex;justify-content:center;gap:8px}

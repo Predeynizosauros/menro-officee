@@ -42,7 +42,7 @@ export const pages = [
           let failed = 0, why = "";
           for (let i = 0; i < urls.length; i++) { try { await saveLetterImageAt(id, i + 1, urls[i], user); } catch (e2) { failed++; why = errText(e2); } }
           f.reset(); pics = []; draw();
-          msg.textContent = "Saved. The letter is now For Review and Jean can see it." + (failed ? " " + failed + " photo(s) could not be saved (" + why + "). You can add them from the letter's page." : "");
+          msg.textContent = "Saved. The letter is now For Review and Approval can see it." + (failed ? " " + failed + " photo(s) could not be saved (" + why + "). You can add them from the letter's page." : "");
         } catch (err) { msg.textContent = err.code === "permission-denied" ? "Your account is not allowed to do that." : "Could not save (" + (err.code || err.message) + ")."; }
         f.querySelector("button[type=submit]").disabled = false;
       };

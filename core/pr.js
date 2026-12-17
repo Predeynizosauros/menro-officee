@@ -4,7 +4,8 @@
 import { db } from "./firebase.js";
 import { collection, onSnapshot, doc, getDoc, setDoc, updateDoc, deleteDoc, runTransaction } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 import { parseAmount } from "./payroll.js";
-import { entriesOf } from "./budget.js";
+import { entriesOf, voidPatch, addHistory } from "./budget.js";
+import { softDelete } from "./trash.js";
 
 // The offices a PR passes through, in order. Edit this one list to rename or reorder them.
 export const START = "MENRO", DONE = "Completed";
@@ -29,17 +30,9 @@ const cleanAmount = v => (v === "" || v === null || v === undefined) ? null : pa
 export const peso = n => new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP" }).format(n);
 export const moneyOf = p => (p && p.amount !== null && p.amount !== undefined && p.amount !== "") ? peso(Number(p.amount)) : "—";
 
-// a budget line after one breakdown entry is taken out (null when that entry is not there any more)
-function without(line, entryId) {
-  const list = entriesOf(line), e = list.find(x => x.id === entryId);
-  if (!e) return null;
-  return { breakdown: list.filter(x => x.id !== entryId), used: Math.max(0, round2(usedOf(line) - (Number(e.amount) || 0))) };
-}
-
 export function watchPRs(ok, fail) {
   return onSnapshot(collection(db, "purchaseRequests"), s => {
-    const l = s.docs.map(d => ({ ...d.data(), id: d.id }));
-    l.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
+    const l = s.docs.map(d => ({ ...d.data(), id: d.id })).filter(x => !x.deleted);      // trashed ones are hidden everywhere (the TV too)    l.sort((a, b) => String(b.updatedAt || "").localeCompare(String(a.updatedAt || "")));
     ok(l);
   }, fail || console.error);
 }
@@ -52,7 +45,7 @@ export async function createPR({ title, prNo, type, amount }, user) {
   return id;
 }
 
-// Sir JC only: set or change the amount. If the PR is charged to a budget line, that line's entry and Used follow.
+// Sir JC only: set or change the amount. If the PR is charged to a budget line, that line's entry, Used and history follow.
 export async function updateAmount(pr, amount, user) {
   if (user.role !== "menro") throw refuse();
   const next = cleanAmount(amount);
@@ -66,10 +59,11 @@ export async function updateAmount(pr, amount, user) {
     const lineSnap = ch ? await tx.get(doc(db, "budgetLines", ch.lineId)) : null;
     const t = new Date().toISOString();
     if (lineSnap && lineSnap.exists()) {
-      const ld = lineSnap.data(), list = entriesOf(ld), e = list.find(x => x.id === ch.entryId);
+      const ld = lineSnap.data(), list = entriesOf(ld), e = list.find(x => x.id === ch.entryId && !x.voided);
       if (e) tx.update(lineSnap.ref, {
         breakdown: list.map(x => x.id === e.id ? { ...x, amount: next } : x),
         used: Math.max(0, round2(usedOf(ld) - (Number(e.amount) || 0) + next)),
+        history: addHistory(ld, user, "PR amount changed", e.name + ": " + peso(Number(e.amount) || 0) + " \u2192 " + peso(next), t),
         updatedBy: user.name, updatedAt: t
       });
     }
@@ -81,7 +75,7 @@ export async function updateAmount(pr, amount, user) {
 }
 
 // Sir JC only: charge the PR to a budget line. It adds an entry to that line's breakdown (so Used goes up).
-// If it was charged to another line before, the old entry is taken out of that line.
+// If it was charged to another line before, the old entry is voided there (not erased).
 export async function chargePR(pr, line, user) {
   if (user.role !== "menro") throw refuse();
   const prRef = doc(db, "purchaseRequests", pr.id), newRef = doc(db, "budgetLines", line.id);
@@ -96,13 +90,15 @@ export async function chargePR(pr, line, user) {
     const oldSnap = old ? await tx.get(doc(db, "budgetLines", old.lineId)) : null;
     const t = new Date().toISOString(), nl = newSnap.data(), entryId = newId();
     if (oldSnap && oldSnap.exists()) {
-      const out = without(oldSnap.data(), old.entryId);
+      const out = voidPatch(oldSnap.data(), old.entryId, "Charge moved to " + nl.name, user, t);
       if (out) tx.update(oldSnap.ref, { ...out, updatedBy: user.name, updatedAt: t });
     }
     const fundLabel = ({ general: "General fund", df: "20% Development Fund", trust: "TRUST FUND (5%)" })[nl.fund] || nl.fund;
+    const entry = { id: entryId, name: (typeOf(cur) + ": " + String(cur.title || "")).slice(0, 120), amount: amt, at: t, by: user.name, prId: pr.id };
     tx.update(newRef, {
-      breakdown: [...entriesOf(nl), { id: entryId, name: (typeOf(cur) + ": " + String(cur.title || "")).slice(0, 120), amount: amt, at: t, by: user.name, prId: pr.id }],
+      breakdown: [...entriesOf(nl), entry],
       used: round2(usedOf(nl) + amt),
+      history: addHistory(nl, user, "PR charged", entry.name + " (" + peso(amt) + ")", t),
       updatedBy: user.name, updatedAt: t
     });
     tx.update(prRef, {
@@ -113,7 +109,7 @@ export async function chargePR(pr, line, user) {
   });
 }
 
-// Sir JC only: take the charge off. The entry leaves the line's breakdown and Used goes back down.
+// Sir JC only: take the charge off. The entry is voided on the budget line (Used goes back down) and stays in its history.
 export async function unchargePR(pr, user) {
   if (user.role !== "menro") throw refuse();
   const prRef = doc(db, "purchaseRequests", pr.id);
@@ -125,7 +121,7 @@ export async function unchargePR(pr, user) {
     const lineSnap = await tx.get(doc(db, "budgetLines", ch.lineId));
     const t = new Date().toISOString();
     if (lineSnap.exists()) {
-      const out = without(lineSnap.data(), ch.entryId);
+      const out = voidPatch(lineSnap.data(), ch.entryId, "Charge removed from the PR", user, t);
       if (out) tx.update(lineSnap.ref, { ...out, updatedBy: user.name, updatedAt: t });
     }
     tx.update(prRef, {
@@ -147,9 +143,8 @@ export async function updatePR(pr, to, note, user) {
 }
 export async function deletePR(pr, user) {
   if (user.role !== "menro") throw refuse();
-  if (pr.charge) await unchargePR(pr, user);          // so the budget line does not keep the amount
-  for (let n = 1; n <= MAX_PR_PHOTOS; n++) await deleteDoc(doc(db, "prPhotos", pr.id + "_" + n));
-  await deleteDoc(doc(db, "purchaseRequests", pr.id));
+  if (pr.charge) await unchargePR(pr, user);          // the charge comes off the budget line (it stays in that line's history)
+  await softDelete("pr", pr.id, user);                // then the PR goes to the trash, with its pages
 }
 
 // ---- photos (each one shrunk first, see core/images.js) ----

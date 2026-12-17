@@ -1,0 +1,711 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function mail() { return request.auth.token.email; }
+    function isMenro()     { return request.auth != null && mail() == 'jc@menro.test'; }
+    function isReceiving() { return request.auth != null && mail() == 'jem@menro.test'; }
+    function isApproval()  { return request.auth != null && (mail() == 'jean@menro.test' || mail() == 'raiza@menro.test'); }
+    function isArchiving() { return request.auth != null && mail() == 'jayson@menro.test'; }
+    function isCj()        { return request.auth != null && mail() == 'cj@menro.test'; }
+    function isTv()        { return request.auth != null && mail() == 'tv@menro.test'; }
+    function isZeus()      { return request.auth != null && mail() == 'zeus@menro.test'; }
+    function isAlan()      { return request.auth != null && mail() == 'alan@menro.test'; }
+    // Jayson and CJ both do the letter and inspection-letter work.
+    // Nests, inventory and trucks use isArchiving() on purpose, so they stay Jayson-only.
+    function isInspector() { return isArchiving() || isCj(); }
+    function isStaff() { return isMenro() || isReceiving() || isApproval() || isInspector(); }
+    function validStatus(s) { return s in ['For Review', 'For Inspection', 'Done', 'Archive']; }
+    function changed() { return request.resource.data.diff(resource.data).affectedKeys(); }
+
+    // The account name of whoever is logged in. It must match the names in core/auth.js,
+    // because the task flow saves names (assignedTo, comment authors, history) and the rules compare against them.
+    function myName() {
+      return mail() == 'jc@menro.test' ? 'Sir JC'
+        : mail() == 'jean@menro.test' ? 'Jean'
+        : mail() == 'raiza@menro.test' ? 'Raiza'
+        : mail() == 'jem@menro.test' ? 'Jem'
+        : mail() == 'jayson@menro.test' ? 'Jayson'
+        : mail() == 'cj@menro.test' ? 'CJ'
+        : mail() == 'alan@menro.test' ? 'Alan'
+        : mail() == 'zeus@menro.test' ? 'Zeus'
+        : '';
+    }
+    function messageAccount(email) {
+      return email in [
+        'jem@menro.test', 'jean@menro.test', 'raiza@menro.test',
+        'jayson@menro.test', 'cj@menro.test', 'jc@menro.test',
+        'zeus@menro.test', 'alan@menro.test'
+      ];
+    }
+    function isMessagingUser() {
+      return request.auth != null && messageAccount(mail());
+    }
+    function validChatMessage() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['text', 'senderEmail', 'senderName', 'sentAt'])
+        && d.keys().hasOnly(['text', 'senderEmail', 'senderName', 'sentAt'])
+        && d.text is string && d.text.size() > 0 && d.text.size() <= 2000
+        && d.senderEmail == mail()
+        && d.senderName == myName()
+        && d.sentAt == request.time;
+    }
+    function validPrivateChat(chatId) {
+      let d = request.resource.data;
+      let p = d.participants;
+      return d.keys().hasAll(['participants', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['participants', 'createdBy', 'createdAt'])
+        && p is list && p.size() == 2
+        && p[0] is string && p[1] is string && p[0] != p[1]
+        && messageAccount(p[0]) && messageAccount(p[1])
+        && mail() in p
+        && chatId == p[0] + '__' + p[1]
+        && d.createdBy == mail()
+        && d.createdAt == request.time;
+    }
+    function privateChatParticipant(chatId) {
+      let chat = /databases/$(database)/documents/privateChats/$(chatId);
+      return isMessagingUser() && exists(chat)
+        && mail() in get(chat).data.participants;
+    }
+
+    // ---- QR: public client rating (the client scans the QR code on their phone; nobody is logged in) ----
+    // These functions let an anonymous visitor CREATE one rating, and only if every field has exactly the right shape.
+    // They never allow reading, editing or deleting anything.
+    function okSqd(v)   { return v is int && v >= 1 && v <= 5; }
+    function okSqdNa(v) { return v is int && v >= 0 && v <= 5; }     // SQD5 may be 0 (N/A: the service was free)
+    function okQrRating() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['overall', 'avg', 'clientType', 'service', 'cc1', 'cc2', 'cc3', 'sqd', 'date', 'createdAt', 'createdBy'])
+        && d.keys().hasOnly(['overall', 'avg', 'clientType', 'service', 'cc1', 'cc2', 'cc3', 'sqd', 'date', 'createdAt', 'createdBy'])
+        && d.createdBy == 'QR'
+        && d.overall is int && d.overall >= 1 && d.overall <= 5
+        && (d.avg is int || d.avg is float) && d.avg >= 1 && d.avg <= 5
+        && d.clientType in ['citizen', 'business', 'gov']
+        && d['service'] in ['', 'Request', 'Permit', 'Inspection', 'Complaint', 'Other']
+        && d.cc1 is int && d.cc1 >= 1 && d.cc1 <= 4
+        && d.cc2 is int && d.cc2 >= 1 && d.cc2 <= 5
+        && d.cc3 is int && d.cc3 >= 1 && d.cc3 <= 4
+        && d.sqd is map
+        && d.sqd.keys().hasAll(['sqd0', 'sqd1', 'sqd2', 'sqd3', 'sqd4', 'sqd5', 'sqd6', 'sqd7', 'sqd8'])
+        && d.sqd.keys().hasOnly(['sqd0', 'sqd1', 'sqd2', 'sqd3', 'sqd4', 'sqd5', 'sqd6', 'sqd7', 'sqd8'])
+        && okSqd(d.sqd.sqd0) && okSqd(d.sqd.sqd1) && okSqd(d.sqd.sqd2) && okSqd(d.sqd.sqd3) && okSqd(d.sqd.sqd4)
+        && okSqdNa(d.sqd.sqd5)
+        && okSqd(d.sqd.sqd6) && okSqd(d.sqd.sqd7) && okSqd(d.sqd.sqd8)
+        && d.date is string && d.date.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && d.createdAt is string && d.createdAt.size() <= 40;
+    }
+    // The personal part of a QR rating. It must be saved together with a rating that has the same id.
+    function okQrComment(id) {
+      let d = request.resource.data;
+      return d.keys().hasAll(['text', 'date', 'createdAt'])
+        && d.keys().hasOnly(['text', 'date', 'createdAt', 'age', 'sex', 'phone', 'email', 'region'])
+        && d.text is string && d.text.size() <= 500
+        && d.date is string && d.date.matches('^20[0-9]{2}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && (!('age' in d) || (d.age is int && d.age >= 0 && d.age <= 120))
+        && (!('sex' in d) || d.sex in ['M', 'F'])
+        && (!('phone' in d) || (d.phone is string && d.phone.size() <= 30))
+        && (!('email' in d) || (d.email is string && d.email.size() <= 100))
+        && (!('region' in d) || (d.region is string && d.region.size() <= 100))
+        && existsAfter(/databases/$(database)/documents/feedback/$(id));
+    }
+
+    function validPayrollGroup(g) {
+      return g is string && g in [
+        'Landfill 1', 'Landfill 2', 'Streetsweeper', 'Office', 'Enforcer'
+      ];
+    }
+    // added 'Accounting Office' and 'Done'
+    function validPayrollLocation(location) {
+      return location is string && location in [
+        'MENRO', 'HR', "Mayor's Office", 'Budget Office', 'Accounting Office', 'Done'
+      ];
+    }
+    // added 'full' (1-30/31)
+    function validPayrollCutoff(cutoff) {
+      return cutoff is string && cutoff in ['first', 'second', 'full'];
+    }
+    function validPayrollMonth(month) {
+      return month is string && month.matches('^[0-9]{4}-(0[1-9]|1[0-2])$');
+    }
+    function validPayrollEvent(event) {
+      return event is map
+        && event.keys().hasAll(['at', 'by', 'from', 'to'])
+        && event.keys().hasOnly(['at', 'by', 'from', 'to'])
+        && event['at'] is string
+        && event['at'].size() <= 40
+        && event['by'] == 'Alan'
+        && event['from'] is string
+        && (event['from'] == '' || validPayrollLocation(event['from']))
+        && validPayrollLocation(event['to']);
+    }
+    function validPayrollAmount(a) {
+      return (a is int || a is float) && a >= 0 && a <= 100000000;
+    }
+    function validPayrollBudget() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['year', 'amount', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['year', 'amount', 'updatedBy', 'updatedAt'])
+        && data.year is int && data.year >= 2020 && data.year <= 2100
+        && validPayrollAmount(data.amount)
+        && data.updatedBy == 'Alan'
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 40;
+    }
+    // The amount of a batch lives in its own document (payrollAmounts), so the TV account never sees it.
+    function validPayrollAmountDoc(id) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['group', 'month', 'cutoff', 'amount', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['group', 'month', 'cutoff', 'amount', 'updatedBy', 'updatedAt'])
+        && validPayrollGroup(data.group)
+        && validPayrollMonth(data.month)
+        && validPayrollCutoff(data.cutoff)
+        && validPayrollAmount(data.amount)
+        && data.updatedBy == 'Alan'
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 40
+        && existsAfter(/databases/$(database)/documents/payrollTracking/$(id));
+    }
+    function validPayrollUpdate() {
+      let data = request.resource.data;
+      let old = resource.data;
+      let history = data.history;
+      let latest = history[history.size() - 1];
+
+      return data.keys().hasAll([
+          'group', 'month', 'cutoff', 'location', 'createdBy', 'createdAt',
+          'updatedBy', 'updatedAt', 'history'
+        ])
+        && data.keys().hasOnly([
+          'group', 'month', 'cutoff', 'location', 'createdBy', 'createdAt',
+          'updatedBy', 'updatedAt', 'history'
+        ])
+        // updatedBy is always 'Alan', so it does not count as "changed".
+        // Only require the fields that really change.
+        && changed().hasAll(['location', 'updatedAt', 'history'])
+        && changed().hasOnly(['location', 'updatedBy', 'updatedAt', 'history'])
+        && data.group == old.group
+        && data.month == old.month
+        && data.cutoff == old.cutoff
+        && data.createdBy == old.createdBy
+        && data.createdAt == old.createdAt
+        && validPayrollGroup(data.group)
+        && validPayrollMonth(data.month)
+        && validPayrollCutoff(data.cutoff)
+        && validPayrollLocation(old.location)
+        && validPayrollLocation(data.location)
+        && data.location != old.location
+        && data.updatedBy == 'Alan'
+        && data.updatedAt is string
+        && data.updatedAt.size() <= 40
+        && old.history is list
+        && history is list
+        && old.history.size() > 0
+        && history.size() == old.history.size() + 1
+        && validPayrollEvent(latest)
+        && latest['at'] == data.updatedAt
+        && latest['from'] == old.location
+        && latest['to'] == data.location;
+    }
+
+    function payrollTrashOnly() {
+      let d = request.resource.data;
+      return changed().hasAll(['deleted', 'deletedBy', 'deletedAt', 'deleteAt'])
+        && changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'deleteAt'])
+        && resource.data.get('deleted', false) == false
+        && d.get('deleted', false) == true
+        && d.get('deletedBy', '') == 'Alan'
+        && d.get('deletedAt', null) is string
+        && d.deletedAt.size() <= 40
+        && d.get('deleteAt', null) is timestamp;
+    }
+    function payrollRestoreOnly() {
+      let d = request.resource.data;
+      return changed().hasAll(['deleted', 'deletedBy', 'deletedAt', 'deleteAt', 'updatedBy', 'updatedAt'])
+        && changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'deleteAt', 'updatedBy', 'updatedAt'])
+        && resource.data.get('deleted', false) == true
+        && resource.data.get('deletedBy', '') == 'Alan'
+        && d.get('deleted', false) == false
+        && d.get('deletedBy', null) == null
+        && d.get('deletedAt', null) == null
+        && d.get('deleteAt', null) == null
+        && d.get('updatedBy', '') == 'Alan'
+        && d.get('updatedAt', '') is string
+        && d.updatedAt.size() <= 40;
+    }
+    function payrollAmountTrashOnly(id) {
+      let d = request.resource.data;
+      let tracking = getAfter(/databases/$(database)/documents/payrollTracking/$(id)).data;
+      return changed().hasAll(['deleted', 'deleteAt'])
+        && changed().hasOnly(['deleted', 'deleteAt'])
+        && resource.data.get('deleted', false) == false
+        && d.get('deleted', false) == true
+        && d.get('deleteAt', null) is timestamp
+        && tracking.get('deleted', false) == true;
+    }
+    function payrollAmountRestoreOnly(id) {
+      let d = request.resource.data;
+      let tracking = getAfter(/databases/$(database)/documents/payrollTracking/$(id)).data;
+      return changed().hasAll(['deleted', 'deleteAt'])
+        && changed().hasOnly(['deleted', 'deleteAt'])
+        && resource.data.get('deleted', false) == true
+        && d.get('deleted', false) == false
+        && d.get('deleteAt', null) == null
+        && tracking.get('deleted', false) == false;
+    }
+
+    // ---- Budget monitoring (Sir JC and Zeus) ----
+    function validBudgetAmount(a) {
+      return (a is int || a is float) && a >= 0 && a <= 1000000000;
+    }
+    function isPayrollLineId(id) {
+      return id.matches('^[0-9]{4}_general_other-general-services$');
+    }
+    // fund 'trust' and the 'breakdown' list are allowed
+    function validBudgetLine() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['year', 'fund', 'name', 'code', 'amount', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['year', 'fund', 'name', 'code', 'amount', 'used', 'breakdown', 'history', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && data.year is int && data.year >= 2020 && data.year <= 2100
+        && data.fund in ['general', 'df', 'trust']
+        && data.name is string && data.name.size() > 0 && data.name.size() <= 200
+        && data.code is string && data.code.size() <= 60
+        && validBudgetAmount(data.amount)
+        && validBudgetAmount(data.get('used', 0))
+        && data.get('breakdown', []) is list && data.get('breakdown', []).size() <= 300
+        && data.get('history', []) is list && data.get('history', []).size() <= 200
+        && data.createdBy is string && data.createdBy.size() <= 100
+        && data.updatedBy is string && data.updatedBy.size() <= 100
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40;
+    }
+    function validBudgetExpense() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['lineId', 'year', 'date', 'code', 'particulars', 'item', 'amount', 'createdBy', 'createdByEmail', 'createdAt', 'updatedBy', 'updatedAt'])
+        && data.keys().hasOnly(['lineId', 'year', 'date', 'code', 'particulars', 'item', 'amount', 'createdBy', 'createdByEmail', 'createdAt', 'updatedBy', 'updatedAt'])
+        && data.lineId is string
+        && data.year is int && data.year >= 2020 && data.year <= 2100
+        && data.date is string && data.date.matches('^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$')
+        && data.code is string && data.code.size() <= 60
+        && data.particulars is string && data.particulars.size() > 0 && data.particulars.size() <= 200
+        && data.item is string && data.item.size() <= 200
+        && validBudgetAmount(data.amount)
+        && data.createdBy is string && data.createdBy.size() <= 100
+        && data.createdByEmail is string && data.createdByEmail.size() <= 100
+        && data.updatedBy is string && data.updatedBy.size() <= 100
+        && data.createdAt is string && data.createdAt.size() <= 40
+        && data.updatedAt is string && data.updatedAt.size() <= 40
+        && exists(/databases/$(database)/documents/budgetLines/$(request.resource.data.lineId))
+        && get(/databases/$(database)/documents/budgetLines/$(request.resource.data.lineId)).data.year == data.year;
+    }
+    // an edit may never change who added the expense
+    function keepsExpenseOwner() {
+      return request.resource.data.createdByEmail == resource.data.createdByEmail
+        && request.resource.data.createdBy == resource.data.createdBy
+        && request.resource.data.createdAt == resource.data.createdAt;
+    }
+
+    // ---- Inspection letter stages (documents) ----
+    // Flow: Drafting (Jayson or CJ) -> For MENRO (Sir JC) -> For Admin (Jean) -> For Mayor (Jayson or CJ) -> Sent.
+    // Sir JC can also send a letter back: For MENRO -> Returned (Jayson or CJ fixes it, then sends it again).
+    // After Sent, Jean can archive the inspection letter (archived = true).
+    // A document saved before this flow has no stage at all, which counts as ''.
+    function stageNow()  { return resource.data.get('stage', ''); }
+    function stageNext() { return request.resource.data.get('stage', ''); }
+    // A stage move may change ONLY these fields, and must add exactly one entry to stageHistory.
+    function stageMoveOnly() {
+      return changed().hasOnly(['stage', 'stageNote', 'stageHistory', 'updatedBy', 'updatedAt'])
+        && request.resource.data.get('stageNote', '').size() <= 500
+        && request.resource.data.get('stageHistory', null) is list
+        && request.resource.data.stageHistory.size() == resource.data.get('stageHistory', []).size() + 1;
+    }
+    // Archiving a sent inspection letter may change ONLY these fields, and only once.
+    function archiveOnly() {
+      return changed().hasOnly(['archived', 'archivedBy', 'archivedAt', 'updatedBy', 'updatedAt'])
+        && request.resource.data.get('archived', false) == true
+        && resource.data.get('archived', false) == false;
+    }
+
+    // ---- Task flow (taskFlow) ----
+    // Flow: Monitoring (Jean) -> With assignee -> Monitoring -> For checking (Sir JC) -> For archiving (Jean) -> Archived.
+    // Sir JC can also send it back: For checking -> Returned (note required, waits for Jean) -> With assignee -> Monitoring.
+    // The assigned person is one of Jayson, CJ, Alan or Zeus, saved by NAME in assignedTo.
+    function taskNow()  { return resource.data.get('stage', ''); }
+    function taskNext() { return request.resource.data.get('stage', ''); }
+    // True when the task in the database is assigned to the person who is logged in (and they are one of the four).
+    function taskMine() {
+      return (isArchiving() || isCj() || isAlan() || isZeus()) && resource.data.assignedTo == myName();
+    }
+    // A stage move may change ONLY these fields. It must add exactly one history entry, keep the old ones,
+    // and the new entry must say who moved it, from where and to where.
+    function taskMoveOnly() {
+      let d = request.resource.data;
+      let last = d.stageHistory[d.stageHistory.size() - 1];
+      return changed().hasOnly(['stage', 'stageNote', 'stageHistory', 'updatedBy', 'updatedAt'])
+        && d.get('stageNote', '').size() <= 500
+        && d.stageHistory is list
+        && d.stageHistory.size() == resource.data.stageHistory.size() + 1
+        && d.stageHistory.hasAll(resource.data.stageHistory)
+        && last['by'] == myName()
+        && last['from'] == taskNow()
+        && last['to'] == taskNext()
+        && d.updatedBy == myName();
+    }
+    // A comment may change ONLY the comments list: exactly one new entry, old ones kept, written by the person logged in.
+    function taskCommentOnly() {
+      let d = request.resource.data;
+      let last = d.comments[d.comments.size() - 1];
+      return changed().hasOnly(['comments'])
+        && d.comments is list
+        && d.comments.size() == resource.data.comments.size() + 1
+        && d.comments.size() <= 200
+        && d.comments.hasAll(resource.data.comments)
+        && last['by'] == myName()
+        && last['text'] is string && last['text'].size() > 0 && last['text'].size() <= 500;
+    }
+    function taskTrashOnly() {
+      let d = request.resource.data;
+      return changed().hasAll(['deleted', 'deletedBy', 'deletedAt', 'deleteAt'])
+        && changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'deleteAt'])
+        && resource.data.get('deleted', false) == false
+        && d.get('deleted', false) == true
+        && d.get('deletedBy', '') == myName()
+        && d.get('deletedAt', null) is string
+        && d.deletedAt.size() <= 40
+        && d.get('deleteAt', null) is timestamp;
+    }
+    function taskRestoreOnly() {
+      let d = request.resource.data;
+      return changed().hasAll(['deleted', 'deletedBy', 'deletedAt', 'deleteAt', 'updatedBy', 'updatedAt'])
+        && changed().hasOnly(['deleted', 'deletedBy', 'deletedAt', 'deleteAt', 'updatedBy', 'updatedAt'])
+        && resource.data.get('deleted', false) == true
+        && resource.data.get('deletedBy', '') == myName()
+        && d.get('deleted', false) == false
+        && d.get('deletedBy', null) == null
+        && d.get('deletedAt', null) == null
+        && d.get('deleteAt', null) == null
+        && d.get('updatedBy', '') == myName()
+        && d.get('updatedAt', '') is string
+        && d.updatedAt.size() <= 40;
+    }
+    // EDITED: a new task may also carry docType, the document the task needs (optional).
+    // It is set once when Sir JC makes the task. No update rule lets it change afterwards.
+    function validTaskCreate() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['title', 'assignedTo', 'stage', 'stageNote', 'stageHistory', 'comments', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && d.keys().hasOnly(['title', 'assignedTo', 'docType', 'stage', 'stageNote', 'stageHistory', 'comments', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
+        && d.title is string && d.title.size() > 0 && d.title.size() <= 120
+        && d.assignedTo in ['Jayson', 'CJ', 'Alan', 'Zeus']
+        && d.get('docType', '') in ['', 'inspection', 'outgoing', 'report']
+        && d.stage == 'Monitoring'
+        && d.stageNote == ''
+        && d.stageHistory is list && d.stageHistory.size() == 1
+        && d.comments is list && d.comments.size() == 0
+        && d.createdBy == myName() && d.updatedBy == myName()
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && d.updatedAt is string && d.updatedAt.size() <= 40;
+    }
+
+    // Inventory: seedlings/supplies ("stock") and tools. Counts can never go below zero.
+    function validInventory() {
+      let d = request.resource.data;
+      return d.name is string && d.name.size() > 0 && d.name.size() <= 80
+        && d.kind in ['tool', 'stock']
+        && (d.kind == 'tool' ? (d.total is int && d.total >= 0) : (d.qty is int && d.qty >= 0));
+    }
+    function validTruck() {
+      let d = request.resource.data;
+      return d.plate is string && d.plate.size() > 0 && d.plate.size() <= 20
+        && d.driver is string && d.driver.size() <= 80
+        && d.status in ['Available', 'In use', 'Under repair'];
+    }
+
+    // Incoming letters
+    match /letters/{id} {
+      allow read: if isStaff() || isTv();
+      allow create: if validStatus(request.resource.data.status)
+        && (isMenro() || (isReceiving() && request.resource.data.status == 'For Review'));
+      allow update: if
+        // Sir JC can set any status except Archive (he can still edit or delete a letter that is already Archive)
+        (isMenro() && validStatus(request.resource.data.status)
+            && (request.resource.data.status != 'Archive' || resource.data.status == 'Archive'))
+        // Jean (Sir JC's secretary): she can forward, change who has the letter (holder),
+        // and authorize Archive only when the letter is Done
+        || (isApproval() && resource.data.status != 'Archive'
+            && (changed().hasOnly(['history', 'holder', 'updatedBy', 'updatedAt'])
+                || (resource.data.status == 'Done'
+                    && request.resource.data.status == 'Archive'
+                    && changed().hasOnly(['status', 'history', 'updatedBy', 'updatedAt']))))
+        // Jayson and CJ: they can set For Inspection or Done
+        || (isInspector() && resource.data.status != 'Archive'
+            && request.resource.data.status in ['For Inspection', 'Done']
+            && changed().hasOnly(['status', 'history', 'updatedBy', 'updatedAt']));
+      allow delete: if isMenro();
+    }
+
+    // Outgoing documents, inspection letters and activity reports (Jayson's and CJ's work).
+    // A document made for a task also carries taskId. There is no list of allowed fields here, so no change is needed for it.
+    // Inspection letters also move through the review stages (see "Inspection letter stages" above):
+    //  - Sir JC can change anything.
+    //  - Jayson or CJ can edit while the letter is Drafting or Returned, and can send it to MENRO (-> For MENRO).
+    //    Once it is with MENRO or admin they cannot edit it. At For Mayor they can only mark it Sent.
+    //  - Jean can move a letter that is For Admin to For Mayor, and can archive a letter that is Sent.
+    match /documents/{id} {
+      allow read: if isStaff();
+      allow create: if isMenro()
+        || (isInspector() && request.resource.data.get('stage', '') in ['', 'Drafting']);
+      allow update: if isMenro()
+        || (isInspector() && (
+              (stageNow() in ['', 'Drafting', 'Returned']
+                && (stageNext() == stageNow() || stageNext() == 'For MENRO'))
+              || (stageNow() == 'For Mayor' && stageNext() == 'Sent' && stageMoveOnly())))
+        || (isApproval() && stageNow() == 'For Admin' && stageNext() == 'For Mayor' && stageMoveOnly())
+        || (isApproval() && stageNow() == 'Sent' && stageNext() == 'Sent' && archiveOnly());
+      allow delete: if isMenro();
+    }
+
+    // Photos inside the activity reports (Jayson's and CJ's). The TV account has no access.
+    match /reportPhotos/{id} {
+      allow read: if isStaff();
+      allow create, update: if (isInspector() || isMenro()) && request.resource.data.data.size() < 900000;
+      allow delete: if isInspector() || isMenro();
+    }
+
+    // Schedule: everyone on staff can read. Sir JC and Jean can add.
+    // Sir JC can change anything; Jean only the entries she created. Only Sir JC can delete.
+    match /events/{id} {
+      allow read: if isStaff() || isTv();
+      allow create: if isMenro() || isApproval();
+      allow update: if isMenro()
+        || (isApproval() && resource.data.createdByEmail == mail()
+            && request.resource.data.createdByEmail == resource.data.createdByEmail);
+      allow delete: if isMenro();
+    }
+
+    // Photos of letters. Staff can look; Jem and Sir JC can add or replace; only Sir JC can remove.
+    // The TV account has no access at all, because these are the letters' real contents.
+    match /letterImages/{id} {
+      allow read: if isStaff();
+      allow create, update: if (isReceiving() || isMenro()) && request.resource.data.data.size() < 900000;
+      allow delete: if isMenro();
+    }
+
+    // Purchase requests. Sir JC creates and manages them; Sir Zeus can move them and add pages;
+    // the TV account can read the PR list (title, number and where it is) but never the pages.
+    match /purchaseRequests/{id} {
+      allow read: if isMenro() || isZeus() || isTv();
+      allow create: if isMenro();
+      allow update: if isMenro()
+        || (isZeus() && changed().hasOnly(['office', 'history', 'updatedBy', 'updatedAt']));
+      allow delete: if isMenro();
+    }
+    match /prPhotos/{id} {
+      allow read: if isMenro() || isZeus();
+      allow create, update: if (isMenro() || isZeus()) && request.resource.data.data.size() < 900000;
+      allow delete: if isMenro();
+    }
+
+    // Turtle nest monitoring. Sir JC and Jayson manage nests (CJ has no access); the TV account can read the nest list
+    // (name, area, dates) but never the photos. Only Sir JC can delete.
+    match /nests/{id} {
+      allow read: if isMenro() || isArchiving() || isTv();
+      allow create, update: if isMenro() || isArchiving();
+      allow delete: if isMenro();
+    }
+    match /nestPhotos/{id} {
+      allow read: if isMenro() || isArchiving();
+      allow create, update: if (isMenro() || isArchiving()) && request.resource.data.data.size() < 900000;
+      allow delete: if isMenro();
+    }
+
+    // Inventory monitoring. Jayson and Sir JC manage it (CJ has no access); only Sir JC can delete. The TV account has no access.
+    match /inventoryItems/{id} {
+      allow read: if isMenro() || isArchiving();
+      allow create, update: if (isMenro() || isArchiving()) && validInventory();
+      allow delete: if isMenro();
+    }
+    match /trucks/{id} {
+      allow read: if isMenro() || isArchiving();
+      allow create, update: if (isMenro() || isArchiving()) && validTruck();
+      allow delete: if isMenro();
+    }
+
+    // Workers and daily attendance (Landfill 1, Landfill 2, street sweepers). Only Alan and Sir JC.
+    // No salaries are stored. Only Sir JC can delete records.
+    match /workers/{id} {
+      allow read, create, update: if isMenro() || isAlan();
+      allow delete: if isMenro();
+    }
+    match /attendance/{id} {
+      allow read, create, update: if isMenro() || isAlan();
+      allow delete: if isMenro();
+    }
+
+    // Payroll batches: MENRO can monitor; Alan creates batches and updates locations.
+    // The TV account can read the batches (group, month, where it is) but never the amounts or budget.
+    match /payrollTracking/{id} {
+      allow read: if isMenro() || isAlan() || isTv();
+
+      allow create: if isAlan()
+        && request.resource.data.keys().hasAll([
+          'group', 'month', 'cutoff', 'location', 'createdBy', 'createdAt',
+          'updatedBy', 'updatedAt', 'history'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'group', 'month', 'cutoff', 'location', 'createdBy', 'createdAt',
+          'updatedBy', 'updatedAt', 'history'
+        ])
+        && validPayrollGroup(request.resource.data.group)
+        && validPayrollMonth(request.resource.data.month)
+        && validPayrollCutoff(request.resource.data.cutoff)
+        && request.resource.data.location == 'MENRO'
+        && request.resource.data.createdBy == 'Alan'
+        && request.resource.data.updatedBy == 'Alan'
+        && request.resource.data.createdAt is string
+        && request.resource.data.createdAt.size() <= 40
+        && request.resource.data.updatedAt == request.resource.data.createdAt
+        && request.resource.data.history is list
+        && request.resource.data.history.size() == 1
+        && validPayrollEvent(request.resource.data.history[0])
+        && request.resource.data.history[0]['at'] == request.resource.data.createdAt
+        && request.resource.data.history[0]['from'] == ''
+        && request.resource.data.history[0]['to'] == 'MENRO';
+
+      allow update: if (isAlan() && validPayrollUpdate())
+        || (isAlan() && payrollTrashOnly())
+        || (isAlan() && payrollRestoreOnly());
+      allow delete: if isMenro() || (isAlan() && resource.data.get('deleted', false) == true);
+    }
+
+    // Total amount of each payroll batch. Same id as the batch. Alan writes, Sir JC reads. No TV access.
+    match /payrollAmounts/{id} {
+      allow read: if isMenro() || isAlan();
+      allow create: if isAlan() && validPayrollAmountDoc(id);
+      allow update: if (isAlan() && validPayrollAmountDoc(id)
+          && request.resource.data.group == resource.data.group
+          && request.resource.data.month == resource.data.month
+          && request.resource.data.cutoff == resource.data.cutoff)
+        || (isAlan() && payrollAmountTrashOnly(id))
+        || (isAlan() && payrollAmountRestoreOnly(id));
+      allow delete: if isMenro() || (isAlan() && resource.data.get('deleted', false) == true);
+    }
+
+    // Yearly payroll budget for the whole MENRO office. Alan sets it, Sir JC can view. One document per year.
+    match /payrollBudgets/{id} {
+      allow read: if isMenro() || isAlan();
+      allow create: if isAlan() && validPayrollBudget();
+      allow update: if isAlan() && validPayrollBudget()
+        && request.resource.data.year == resource.data.year;
+      allow delete: if isMenro();   // TEMPORARY: change back to false after wiping
+    }
+
+    // Budget lines: Alan can access only the payroll line, and only by its exact document id.
+    match /budgetLines/{id} {
+      allow get: if isMenro() || isZeus() || (isAlan() && isPayrollLineId(id));
+      allow list: if isMenro() || isZeus();
+      allow create: if isMenro() && validBudgetLine();
+      allow update: if (isMenro() && validBudgetLine()
+          && changed().hasOnly(['name', 'code', 'amount', 'used', 'breakdown', 'history', 'updatedBy', 'updatedAt']))
+        || (isZeus() && validBudgetLine()
+          && changed().hasOnly(['used', 'breakdown', 'history', 'updatedBy', 'updatedAt']))
+        || (isAlan() && isPayrollLineId(id) && validBudgetLine()
+          && changed().hasOnly(['amount', 'used', 'breakdown', 'history', 'updatedBy', 'updatedAt']));
+      allow delete: if isMenro();
+    }
+
+    // Budget expenses: Sir JC and Zeus can both add. Sir JC can edit or delete any expense.
+    // Zeus can edit or delete only the expenses he added himself.
+    match /budgetExpenses/{id} {
+      allow read: if isMenro() || isZeus();
+      allow create: if (isMenro() || isZeus())
+        && validBudgetExpense()
+        && request.resource.data.createdByEmail == mail();
+      allow update: if (isMenro() && validBudgetExpense() && keepsExpenseOwner())
+        || (isZeus() && resource.data.createdByEmail == mail() && validBudgetExpense() && keepsExpenseOwner());
+      allow delete: if isMenro() || (isZeus() && resource.data.createdByEmail == mail());
+    }
+
+    // Client satisfaction (the CSM form). Jem and Sir JC can add at the counter, and ANYONE can add one rating
+    // through the public QR page (see okQrRating above: createdBy must be 'QR' and every field is checked).
+    // Sir JC and the TV can read the numbers. The personal part (suggestion, email, phone, sex, age, region)
+    // is in feedbackComments: only Sir JC can read it. Only Sir JC can delete (this is how fake ratings are removed).
+    match /feedback/{id} {
+      allow read: if isMenro() || isTv();
+      allow create: if ((isReceiving() || isMenro())
+          && request.resource.data.overall is int && request.resource.data.overall >= 1 && request.resource.data.overall <= 5
+          && (!('clientType' in request.resource.data) || request.resource.data.clientType in ['citizen', 'business', 'gov']))
+        || okQrRating();
+      allow delete: if isMenro();
+    }
+    match /feedbackComments/{id} {
+      allow read: if isMenro();
+      allow create: if ((isReceiving() || isMenro())
+          && request.resource.data.text is string && request.resource.data.text.size() <= 500
+          && (!('email' in request.resource.data) || request.resource.data.email.size() <= 100)
+          && (!('phone' in request.resource.data) || request.resource.data.phone.size() <= 30)
+          && (!('region' in request.resource.data) || request.resource.data.region.size() <= 100)
+          && (!('sex' in request.resource.data) || request.resource.data.sex in ['M', 'F'])
+          && (!('age' in request.resource.data) || (request.resource.data.age is int && request.resource.data.age >= 0 && request.resource.data.age <= 120)))
+        || okQrComment(id);
+      allow delete: if isMenro();
+    }
+
+    // The default signatures for new documents: staff can read them, only Sir JC can change them.
+    match /settings/signatories {
+      allow read: if isStaff();
+      allow write: if isMenro();
+    }
+
+    // Staff messaging. The public TV account is intentionally excluded.
+    match /officeMessages/{messageId} {
+      allow read: if isMessagingUser();
+      allow create: if isMessagingUser() && validChatMessage();
+      allow update, delete: if false;
+    }
+    match /privateChats/{chatId} {
+      allow get: if isMessagingUser()
+        && (!exists(/databases/$(database)/documents/privateChats/$(chatId))
+            || mail() in resource.data.participants);
+      allow list: if false;
+      allow create: if isMessagingUser() && validPrivateChat(chatId);
+      allow update, delete: if false;
+
+      match /messages/{messageId} {
+        allow read: if privateChatParticipant(chatId);
+        allow create: if privateChatParticipant(chatId) && validChatMessage();
+        allow update, delete: if false;
+      }
+    }
+
+    // The task flow. Sir JC makes tasks (with an optional docType). Sir JC and Jean can read them all; Jayson, CJ, Alan and Zeus
+    // can read only the tasks assigned to them. Each move is allowed only for the person it belongs to
+    // (the same moves as FLOW in core/tasks.js). Comments can be added by Sir JC, Jean and the assigned person
+    // until the task is Archived. Only Sir JC can delete.
+    match /taskFlow/{id} {
+      allow read: if isMenro() || isApproval() || taskMine();
+      allow create: if isMenro() && validTaskCreate();
+      allow update:
+        // Jean: send to the assigned person (from Monitoring or Returned), send to Sir JC, archive
+        if (isApproval() && taskMoveOnly()
+            && ((taskNow() in ['Monitoring', 'Returned'] && taskNext() == 'With assignee')
+                || (taskNow() == 'Monitoring' && taskNext() == 'For checking')
+                || (taskNow() == 'For archiving' && taskNext() == 'Archived')))
+        // Sir JC: return with a note, or forward for archiving
+        || (isMenro() && taskMoveOnly() && taskNow() == 'For checking'
+            && ((taskNext() == 'Returned' && request.resource.data.get('stageNote', '').size() > 0)
+                || taskNext() == 'For archiving'))
+        // the assigned person: report done, back to Jean
+        || (taskMine() && taskMoveOnly() && taskNow() == 'With assignee' && taskNext() == 'Monitoring')
+        // comments
+        || ((isMenro() || isApproval() || taskMine()) && taskNow() != 'Archived' && taskCommentOnly())
+        || (isMenro() && taskTrashOnly())
+        || (isMenro() && taskRestoreOnly());
+      allow delete: if isMenro();
+    }
+
+    // Tasks and settings: Sir JC only
+    match /tasks/{id}    { allow read, write: if isMenro(); }
+    match /settings/{id} { allow read, write: if isMenro(); }
+  }
+}
