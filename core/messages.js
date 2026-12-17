@@ -2,13 +2,14 @@
 import { db } from "./firebase.js";
 import { ACCOUNTS } from "./auth.js";
 import {
-  addDoc, collection, doc, limit, onSnapshot, orderBy, query,
+  addDoc, collection, doc, limit, onSnapshot, orderBy, query, setDoc, where,
   runTransaction, serverTimestamp
 } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
 
 export const MAX_MESSAGE_LENGTH = 2000;
 const OFFICE_MESSAGES = "officeMessages";
 const PRIVATE_CHATS = "privateChats";
+const MESSAGE_READS = "messageReadState";
 const accountByEmail = email => ACCOUNTS[String(email || "").toLowerCase()];
 const messageAccounts = () => Object.entries(ACCOUNTS)
   .filter(([, account]) => account.role !== "tv");
@@ -41,6 +42,103 @@ const messageList = snapshot => snapshot.docs
 export function watchOfficeMessages(ok, fail) {
   const latest = query(collection(db, OFFICE_MESSAGES), orderBy("sentAt", "desc"), limit(100));
   return onSnapshot(latest, snapshot => ok(messageList(snapshot)), fail || console.error);
+}
+
+export function watchPrivateChats(user, ok, fail) {
+  requireMessageAccount(user);
+  const email = String(user.email).toLowerCase();
+  const chats = query(collection(db, PRIVATE_CHATS), where("participants", "array-contains", email));
+  return onSnapshot(chats, snapshot => ok(snapshot.docs.map(item => ({ ...item.data(), id: item.id }))), fail || console.error);
+}
+
+export function watchMessageReadStates(user, ok, fail) {
+  requireMessageAccount(user);
+  const email = String(user.email).toLowerCase();
+  const states = query(collection(db, MESSAGE_READS), where("email", "==", email));
+  return onSnapshot(states, snapshot => ok(snapshot.docs.map(item => item.data({ serverTimestamps: "estimate" }))), fail || console.error);
+}
+
+export async function markMessageRead(roomId, user) {
+  requireMessageAccount(user);
+  const email = String(user.email).toLowerCase();
+  await setDoc(doc(db, MESSAGE_READS, `${roomId}__${email}`), {
+    email, roomId, lastReadAt: serverTimestamp()
+  }, { merge: true });
+}
+
+export function watchUnreadMessages(user, ok, fail) {
+  requireMessageAccount(user);
+  const email = String(user.email).toLowerCase();
+  let office = [], chats = [], reads = [], readsReady = false;
+  const privateMessages = new Map(), privateStops = new Map(), initialized = new Set();
+  const stops = [];
+  const failed = fail || (error => console.error("Could not track unread messages:", error));
+
+  const initRoom = roomId => {
+    if (!readsReady || initialized.has(roomId) || reads.some(read => read.roomId === roomId)) return;
+    initialized.add(roomId);
+    markMessageRead(roomId, user).catch(failed);
+  };
+  const publish = () => {
+    const readAt = new Map(reads.map(read => {
+      const value = read.lastReadAt && typeof read.lastReadAt.toDate === "function"
+        ? read.lastReadAt.toDate().getTime()
+        : new Date(read.lastReadAt || 0).getTime();
+      return [read.roomId, Number.isNaN(value) ? 0 : value];
+    }));
+    const unread = [];
+    const addUnread = (roomId, messages) => {
+      const cursor = readAt.get(roomId);
+      if (cursor === undefined) return;
+      messages.forEach(message => {
+        const sentAt = message.sentAt && typeof message.sentAt.toDate === "function"
+          ? message.sentAt.toDate().getTime()
+          : new Date(message.sentAt || 0).getTime();
+        if (message.senderEmail !== email && sentAt > cursor) unread.push({ ...message, roomId });
+      });
+    };
+    addUnread("office", office);
+    privateMessages.forEach((messages, roomId) => addUnread(roomId, messages));
+    ok(unread);
+  };
+
+  stops.push(watchOfficeMessages(messages => {
+    office = messages;
+    initRoom("office");
+    publish();
+  }, failed));
+  stops.push(watchPrivateChats(user, nextChats => {
+    chats = nextChats;
+    const currentIds = new Set(chats.map(chat => chat.id));
+    privateStops.forEach((stop, id) => {
+      if (!currentIds.has(id)) {
+        stop();
+        privateStops.delete(id);
+        privateMessages.delete(id);
+      }
+    });
+    chats.forEach(chat => {
+      initRoom(chat.id);
+      if (privateStops.has(chat.id)) return;
+      privateStops.set(chat.id, watchPrivateMessages(chat.id, messages => {
+        privateMessages.set(chat.id, messages);
+        publish();
+      }, failed));
+    });
+    publish();
+  }, failed));
+  stops.push(watchMessageReadStates(user, nextReads => {
+    reads = nextReads;
+    readsReady = true;
+    initRoom("office");
+    chats.forEach(chat => initRoom(chat.id));
+    publish();
+  }, failed));
+
+  return () => {
+    stops.forEach(stop => stop());
+    privateStops.forEach(stop => stop());
+  };
 }
 
 export async function sendOfficeMessage(value, user) {

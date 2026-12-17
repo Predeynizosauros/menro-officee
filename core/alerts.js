@@ -40,6 +40,7 @@ export function waitingItems(u, letters, documents, more = {}) {
   };
   // if (u.role === "pr") return { pr: ... }   <- PR rules for Zeus go here
   if (u.role === "pr" || u.role === "payroll") return { ...tk };                             // NEW: Zeus and Alan only have tasks to wait for (so far)
+  if (u.role === "tv") return {};
   return {};
 }
 
@@ -66,7 +67,8 @@ const WORDS = {
     menro: ["task to check", "tasks to check"],
     approval: ["task for you to follow up", "tasks for you to follow up"],
     other: ["task is with you", "tasks are with you"]
-  }
+  },
+  messages: ["unread message", "unread messages"]
 };
 export const alertNote = (role, id, n) => {
   const w = id === "track" ? WORDS.track[role] : id === "tasks" ? (WORDS.tasks[role] || WORDS.tasks.other) : WORDS[id];
@@ -93,7 +95,7 @@ export function createAlerts({ nav, go }) {
   if (!box) { box = document.createElement("div"); box.id = "ntoasts"; box.className = "ntoasts"; box.setAttribute("role", "status"); box.setAttribute("aria-live", "polite"); document.body.appendChild(box); }
   const baseTitle = document.title;
   const mainEl = document.getElementById("main");
-  let prev = null, last = {}, role = "", flagged = new Set();
+  let prev = null, last = {}, role = "", flagged = new Set(), unreadMessages = [], previousMessageCount = null;
 
   function toast(text, id) {
     const t = document.createElement("button"); t.type = "button"; t.className = "ntoast";
@@ -106,17 +108,35 @@ export function createAlerts({ nav, go }) {
 
   function paint() {
     nav.querySelectorAll(".nbadge").forEach(x => x.remove());
+    nav.querySelectorAll(".message-dot").forEach(x => x.remove());
+    const messageButton = nav.querySelector('button[data-id="messages"]');
+    if (messageButton) {
+      messageButton.removeAttribute("title");
+      messageButton.removeAttribute("aria-label");
+    }
     let total = 0;
-    for (const [id, n] of Object.entries(last)) {
+    const counts = { ...last };
+    if (nav.querySelector('button[data-id="messages"]')) counts.messages = unreadMessages.length;
+    for (const [id, n] of Object.entries(counts)) {
       const b = n ? nav.querySelector(`button[data-id="${id}"]`) : null;
       if (!b) continue;
       total += n;
+      if (id === "messages") {
+        const note = alertNote(role, id, n);
+        const dot = document.createElement("i");
+        dot.className = "ndot message-dot";
+        dot.title = note;
+        b.title = note;
+        b.setAttribute("aria-label", "Messages, " + note);
+        b.appendChild(dot);
+        continue;
+      }
       const s = document.createElement("span"); s.className = "nbadge"; s.textContent = n > 99 ? "99+" : String(n); s.title = alertNote(role, id, n);
       b.appendChild(s);
     }
     nav.querySelectorAll(".nav-group").forEach(g => {                // a closed section shows a dot when something inside is waiting
       const t = g.querySelector(".nav-toggle"); if (!t) return;
-      const need = g.classList.contains("shut") && !!g.querySelector(".nbadge"), dot = t.querySelector(".ndot");
+      const need = g.classList.contains("shut") && !!g.querySelector(".nbadge, .message-dot"), dot = t.querySelector(".ndot");
       if (need && !dot) { const i = document.createElement("i"); i.className = "ndot"; t.appendChild(i); } else if (!need && dot) dot.remove();
     });
     document.title = total ? "(" + total + ") " + baseTitle : baseTitle;
@@ -163,8 +183,17 @@ export function createAlerts({ nav, go }) {
       if (prev) for (const [id, n] of Object.entries(counts)) if (id in prev && n > prev[id]) toast(alertNote(role, id, n - prev[id]), id);
       prev = counts; last = counts; paint(); mark();               // the first call only remembers the numbers: no pop-up for what was already there
     },
+    updateMessages(messages) {
+      const count = messages.length;
+      if (previousMessageCount !== null && count > previousMessageCount) {
+        toast(alertNote(role, "messages", count - previousMessageCount), "messages");
+      }
+      unreadMessages = messages;
+      previousMessageCount = count;
+      paint();
+    },
     repaint: paint,
     mark,
-    reset() { prev = null; last = {}; role = ""; flagged = new Set(); document.title = baseTitle; box.innerHTML = ""; nav.querySelectorAll(".nbadge, .ndot").forEach(x => x.remove()); mark(); }
+    reset() { prev = null; last = {}; role = ""; flagged = new Set(); unreadMessages = []; previousMessageCount = null; document.title = baseTitle; box.innerHTML = ""; nav.querySelectorAll(".nbadge, .ndot").forEach(x => x.remove()); mark(); }
   };
 }

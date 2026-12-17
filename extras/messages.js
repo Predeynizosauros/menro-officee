@@ -2,7 +2,7 @@
 import { page, esc } from "../core/ui.js";
 import {
   ensurePrivateChat, messageContacts, sendOfficeMessage, sendPrivateMessage,
-  watchOfficeMessages, watchPrivateMessages
+  watchOfficeMessages, watchPrivateMessages, markMessageRead
 } from "../core/messages.js";
 
 const state = {
@@ -49,6 +49,11 @@ function render(sec, { user }) {
     state.email = email;
   }
   const contacts = messageContacts(user);
+  const markRead = roomId => markMessageRead(roomId, user).catch(error => {
+    console.error("Could not mark messages as read:", error);
+    const status = sec.querySelector(".msg-status");
+    if (status) status.textContent = "Could not update the read status.";
+  });
   const draw = force => {
     if (!sec.isConnected) return;
     const draft = sec.querySelector("[data-message-draft]");
@@ -109,6 +114,9 @@ function render(sec, { user }) {
        <p class="msg-status" role="status">${esc(statusText)}</p>
        <small class="note">Messages are visible to the selected chat participants. The TV display account cannot access chats.</small>
      </div>`);
+
+  if (sec.isConnected && state.tab === "office" && state.officeLoaded) markRead("office");
+  if (sec.isConnected && state.tab === "private" && state.chatId && state.directLoaded) markRead(state.chatId);
 
   sec.querySelectorAll("[data-msg-tab]").forEach(button => {
     button.onclick = () => {

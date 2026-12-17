@@ -13,6 +13,7 @@ import { watchBudgetLines, watchBudgetExpenses } from "./core/budget.js";
 import { watchInventory, watchTrucks } from "./core/inventory.js";
 import { watchTasks } from "./core/tasks.js";                                   // NEW
 import { messagesPage, resetMessaging } from "./extras/messages.js";
+import { watchUnreadMessages } from "./core/messages.js";
 import { createAlerts } from "./core/alerts.js";
 import * as attendance from "./sides/attendance.js";
 import * as payroll from "./sides/payroll.js";
@@ -53,7 +54,7 @@ const TASK_ROLES = ["menro", "approval", "archiving", "pr", "payroll"];
 // When a live listener fails, this prints WHICH one it was (for example "BLOCKED: nests permission-denied").
 const bad = name => err => console.error("BLOCKED:", name, err && (err.code || err.message));
 const nav = document.getElementById("nav"), main = document.getElementById("main"), who = document.getElementById("who"), box = document.getElementById("loginBox");
-let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], amounts = [], payrollLines = [], payrollError = "", budgetLines = [], budgetExpenses = [], feedback = [], stopWork = null, stopPayroll = null, stopAmount = null, stopPLines = null, stopBLines = null, stopBExp = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, page = null, openId = null, lastId = null, lettersReady = false, docsReady = false;
+let me = null, letters = [], events = [], documents = [], prs = [], nests = [], workers = [], payrolls = [], amounts = [], payrollLines = [], payrollError = "", budgetLines = [], budgetExpenses = [], feedback = [], stopWork = null, stopPayroll = null, stopAmount = null, stopPLines = null, stopBLines = null, stopBExp = null, stopNest = null, stopEv = null, stopDoc = null, stopPr = null, stop = null, stopMessageUnread = null, page = null, openId = null, lastId = null, lettersReady = false, docsReady = false;
 let inventory = [], trucks = [], stopInv = null, stopTruck = null;
 let tasks = [], stopTask = null, tasksReady = false;                              // NEW
 
@@ -62,7 +63,10 @@ const go = id => { page = SIDES[me.role].pages.find(p => p.id === id) || page; o
 // "something is waiting for you": numbers in the sidebar, a pop-up for new things (see core/alerts.js)
 const alerts = createAlerts({ nav, go: id => go(id) });
 // NEW: the tasks are passed along only once they have loaded (alerts.js leaves a list out until it has)
-const refreshAlerts = () => { if (me && lettersReady && docsReady) alerts.update(me, letters, documents, tasksReady ? { tasks } : undefined); };
+const refreshAlerts = () => {
+  if (!me || !lettersReady || !docsReady) return;
+  alerts.update(me, letters, documents, tasksReady ? { tasks } : undefined);
+};
 const navMarkup = (role, pages, hide = []) => NAV_GROUPS[role].map(([title, ids]) => {
   const items = ids.filter(id => !hide.includes(id)).map(id => pages.find(p => p.id === id)).filter(Boolean);
   if (!items.length) return "";
@@ -109,6 +113,7 @@ function draw(fromData) {
 onUser(u => {
   resetMessaging();
   if (stop) { stop(); stop = null; }
+  if (stopMessageUnread) { stopMessageUnread(); stopMessageUnread = null; }
   if (stopEv) { stopEv(); stopEv = null; }
   if (stopDoc) { stopDoc(); stopDoc = null; }
   if (stopPr) { stopPr(); stopPr = null; }
@@ -134,6 +139,11 @@ onUser(u => {
   who.innerHTML = `<small>Logged in</small><span>${esc(u.name)} &middot; ${esc(u.label)}</span><button type="button" class="lo">Log out</button>`;
   who.querySelector(".lo").onclick = logout;
   draw();
+  if (u.role !== "tv") {
+    stopMessageUnread = watchUnreadMessages(u, list => {
+      alerts.updateMessages(list);
+    }, bad("messages"));
+  }
   if (["menro", "archiving"].includes(u.role)) loadSigDefaults();      // the default signatures for new documents
   stopEv = watchEvents(e => { events = e; pushTv(); draw(true); }, bad("events"));
   if (["menro", "pr", "tv"].includes(u.role)) stopPr = watchPRs(x => { prs = x; pushTv(); draw(true); }, bad("purchaseRequests"));

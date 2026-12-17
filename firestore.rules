@@ -687,7 +687,7 @@ service cloud.firestore {
       allow get: if isMessagingUser()
         && (!exists(/databases/$(database)/documents/privateChats/$(chatId))
             || mail() in resource.data.participants);
-      allow list: if false;
+      allow list: if isMessagingUser() && mail() in resource.data.participants;
       allow create: if isMessagingUser() && validPrivateChat(chatId);
       allow update, delete: if false;
 
@@ -696,6 +696,23 @@ service cloud.firestore {
         allow create: if privateChatParticipant(chatId) && validChatMessage();
         allow update, delete: if false;
       }
+    }
+    match /messageReadState/{id} {
+      allow read: if isMessagingUser() && resource.data.email == mail();
+      allow create: if isMessagingUser()
+        && request.resource.data.keys().hasAll(['email', 'roomId', 'lastReadAt'])
+        && request.resource.data.keys().hasOnly(['email', 'roomId', 'lastReadAt'])
+        && request.resource.data.email == mail()
+        && request.resource.data.roomId is string
+        && id == request.resource.data.roomId + '__' + mail()
+        && request.resource.data.lastReadAt == request.time;
+      allow update: if isMessagingUser()
+        && resource.data.email == mail()
+        && request.resource.data.email == resource.data.email
+        && request.resource.data.roomId == resource.data.roomId
+        && changed().hasOnly(['lastReadAt'])
+        && request.resource.data.lastReadAt == request.time;
+      allow delete: if false;
     }
 
     // The task flow. Sir JC makes tasks (with an optional docType). Sir JC and the approval accounts can read them all;
