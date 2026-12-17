@@ -9,15 +9,23 @@
 // Jayson or CJ, the person the task is assigned to, then gets a button to make that document with the task attached.
 import { page, esc } from "../core/ui.js";
 import { ASSIGNEES, DOC_TYPES, STAGE_LABEL, canMove, isAssignee, waitingOn, holder, createTask, moveTask, addComment, deleteTask } from "../core/tasks.js";
+import { photoStore } from "../core/photostore.js";
+import { compressImage, errText, MAX_PHOTOS } from "../core/images.js";
+import { takePhoto } from "../core/camera.js";
 import { startNew, openDoc } from "./inspection.js";
 import { startOutgoing, openOutgoing } from "./outgoing.js";
 import { startReport, openReport } from "./report.js";
 
 const LATE_DAYS = 3;     // a task that stays this long (or longer) in one stage gets an amber age tag
 const SHOW_MAX = 30;     // how many archived tasks to list
+const FEW_COMMENTS = 3;  // NEW: how many of the newest comments each card shows before "Show earlier"
+const taskPhotos = photoStore("taskPhotos");
 
 // the last message, so it is still there after the page redraws
 const flash = { text: "", at: 0 };
+
+// NEW: which tasks have their older comments opened, so it stays that way after the page redraws
+const openComments = new Set();
 
 // ---- small helpers ----
 const hist = t => (Array.isArray(t.stageHistory) ? t.stageHistory : []);
@@ -47,10 +55,16 @@ function actionsHtml(t, user) {
 }
 
 // comments: the list, plus a box for the people who may write (not once the task is archived)
+// NEW: only the newest FEW_COMMENTS show at first. The older ones are still in the page but hidden
+// (class "old"), and the "Show earlier" button reveals them without redrawing anything.
 function commentsHtml(t, user) {
   const cs = Array.isArray(t.comments) ? t.comments : [];
+  const older = Math.max(0, cs.length - FEW_COMMENTS);
+  const open = openComments.has(t.id);
+  const closedLabel = "Show " + older + " earlier comment" + (older === 1 ? "" : "s");
   const list = cs.length
-    ? `<ul class="tk-cl">${cs.map(c => `<li><b>${esc(c.by)}</b> <small>${esc(when(c.at))}</small><br>${esc(c.text)}</li>`).join("")}</ul>`
+    ? `<ul class="tk-cl${open ? " open" : ""}">${cs.map((c, i) => `<li${i < older ? ` class="old"` : ""}><b>${esc(c.by)}</b> <small>${esc(when(c.at))}</small><br>${esc(c.text)}</li>`).join("")}</ul>`
+      + (older ? `<button type="button" class="tk-more" data-act="more" data-label="${closedLabel}">${open ? "Show fewer comments" : closedLabel}</button>` : "")
     : "";
   const may = t.stage !== "Archived" && (user.role === "menro" || user.role === "approval" || isAssignee(t, user));
   const box = may
@@ -72,6 +86,21 @@ function docHtml(t, user, docs) {
   return `<div class="tk-doc"><p>Document needed: <b>${esc(name)}</b>${d ? ` &middot; Made: ${esc(d.title || "Untitled")}` : ""}</p>${btn}</div>`;
 }
 
+function photosHtml(t, user) {
+  const mayManage = t.stage !== "Archived"
+    && (user.role === "menro" || user.role === "approval" || isAssignee(t, user));
+  return `<div class="tk-photos">
+    <div class="tk-photos-head"><h4>Photos</h4><span class="tk-photo-count" data-photo-count="${esc(t.id)}"></span></div>
+    <div class="tk-photo-grid" data-task-photos="${esc(t.id)}"><p class="empty">Loading photos...</p></div>
+    ${mayManage ? `<div class="dctl">
+      <button type="button" class="btn alt" data-task-photo="file">Upload photo</button>
+      <button type="button" class="btn alt" data-task-photo="camera">Take a photo</button>
+      <input type="file" data-task-file accept="image/*" multiple hidden>
+      <p class="note tk-photo-msg" data-photo-msg="${esc(t.id)}" role="status"></p>
+    </div>` : ""}
+  </div>`;
+}
+
 function cardHtml(t, user, docs = []) {
   const days = daysAt(t), archived = t.stage === "Archived";
   const age = archived ? "" : days === 0 ? "Moved today" : days === 1 ? "1 day at this stage" : days + " days at this stage";
@@ -89,7 +118,7 @@ function cardHtml(t, user, docs = []) {
       <span class="tk-stg" data-s="${esc(t.stage)}">${esc(STAGE_LABEL[t.stage] || t.stage)}</span>
     </div>
     <div class="tk-meta"><span>With: <b>${archived ? "nobody (archived)" : esc(holder(t))}</b></span>${age ? `<span class="tk-age${days >= LATE_DAYS ? " late" : ""}">${age}</span>` : ""}</div>
-    ${note}${last}${docHtml(t, user, docs)}${actionsHtml(t, user)}${commentsHtml(t, user)}
+    ${note}${last}${docHtml(t, user, docs)}${photosHtml(t, user)}${actionsHtml(t, user)}${commentsHtml(t, user)}
     ${deleteButton ? `<div class="tk-btns" style="margin-top:12px">${deleteButton}</div>` : ""}
   </article>`;
 }
@@ -137,6 +166,10 @@ export const tasksPage = {
            <label class="fl1">Activity name<input id="tkTitle" data-typed maxlength="120" placeholder="Example: Coastal clean-up report"></label>
            <label class="fl1">Assigned to<select id="tkWho"><option value="">Choose...</option>${ASSIGNEES.map(n => `<option value="${esc(n)}">${esc(n)}</option>`).join("")}</select></label>
            <label class="fl1">Document needed (optional)<select id="tkDoc"><option value="">No document</option>${Object.entries(DOC_TYPES).map(([k, n]) => `<option value="${k}">${esc(n)}</option>`).join("")}</select></label>
+           <div class="fl1"><span style="display:block;margin-bottom:5px;color:#68756c;font-size:12px;font-weight:550">Photos (optional)</span>
+             <div class="dctl" style="margin:0"><button type="button" class="btn alt" id="tkPhotoFile">Upload photo</button><button type="button" class="btn alt" id="tkPhotoCam">Take a photo</button><input type="file" id="tkFile" accept="image/*" multiple hidden></div>
+             <div id="tkThumbs" class="tk-photo-grid tk-photo-grid-create"></div><p class="note" id="tkPhotoMsg" role="status"></p>
+           </div>
            <button type="button" class="btn" id="tkAdd">Send to Approval</button></div></div>`
       : "";
     const msg = Date.now() - flash.at < 8000 && flash.text ? `<p class="tk-msg" role="status">${esc(flash.text)}</p>` : "";
@@ -148,19 +181,143 @@ export const tasksPage = {
 
     const say = text => { flash.text = text; flash.at = Date.now(); };
 
+    const showLoadedPhotos = (taskId, list, mayManage) => {
+      const grid = sec.querySelector(`[data-task-photos="${CSS.escape(taskId)}"]`);
+      const count = sec.querySelector(`[data-photo-count="${CSS.escape(taskId)}"]`);
+      if (count) count.textContent = list.length ? `${list.length} / ${MAX_PHOTOS}` : "";
+      if (!grid) return;
+      grid.innerHTML = list.length
+        ? list.map(p => `<figure class="tk-photo"><img src="${p.data}" alt="Task photo ${p.n}" title="Click to enlarge">${mayManage ? `<button type="button" class="tk-act" data-task-photo-remove="${p.n}">Remove</button>` : ""}</figure>`).join("")
+        : '<p class="empty">No photos yet.</p>';
+      grid.querySelectorAll("img").forEach(img => {
+        img.onclick = () => {
+          const lb = document.createElement("div");
+          lb.className = "lbox";
+          lb.innerHTML = `<img src="${img.src}" alt="">`;
+          lb.onclick = () => lb.remove();
+          document.body.appendChild(lb);
+        };
+      });
+    };
+
+    tasks.forEach(t => {
+      const mayManage = t.stage !== "Archived"
+        && (user.role === "menro" || user.role === "approval" || isAssignee(t, user));
+      const cached = taskPhotos.cache.get(t.id);
+      if (cached) showLoadedPhotos(t.id, cached, mayManage);
+      else taskPhotos.get(t.id).then(list => {
+        taskPhotos.cache.set(t.id, list);
+        if (sec.isConnected) showLoadedPhotos(t.id, list, mayManage);
+      }).catch(err => {
+        const grid = sec.querySelector(`[data-task-photos="${CSS.escape(t.id)}"]`);
+        if (grid) grid.innerHTML = `<p class="empty">Could not load photos (${esc(errText(err))}).</p>`;
+      });
+    });
+
+    const creationPics = [];
+    const drawCreationPics = () => {
+      const thumbs = sec.querySelector("#tkThumbs");
+      if (thumbs) thumbs.innerHTML = creationPics.map((p, i) =>
+        `<figure class="tk-photo"><img src="${URL.createObjectURL(p)}" alt=""><button type="button" class="tk-act" data-tk-photo-remove="${i}">Remove</button></figure>`
+      ).join("");
+    };
+    const creationFile = sec.querySelector("#tkFile");
+    const creationMsg = sec.querySelector("#tkPhotoMsg");
+    if (creationFile) {
+      sec.querySelector("#tkPhotoFile").onclick = () => creationFile.click();
+      creationFile.onchange = () => {
+        if (!creationMsg) return;
+        creationMsg.textContent = "";
+        for (const file of [...creationFile.files]) {
+          if (creationPics.length >= MAX_PHOTOS) { creationMsg.textContent = `Up to ${MAX_PHOTOS} photos per task.`; break; }
+          creationPics.push(file);
+        }
+        creationFile.value = "";
+        drawCreationPics();
+      };
+    }
+    if (sec.querySelector("#tkPhotoCam")) sec.querySelector("#tkPhotoCam").onclick = async () => {
+      try {
+        if (creationPics.length >= MAX_PHOTOS) { creationMsg.textContent = `Up to ${MAX_PHOTOS} photos per task.`; return; }
+        const blob = await takePhoto();
+        if (blob) { creationPics.push(blob); creationMsg.textContent = ""; drawCreationPics(); }
+      } catch (err) { creationMsg.textContent = err.message || errText(err); }
+    };
+
     // ---- Sir JC: make a new task ----
     const add = sec.querySelector("#tkAdd");
     if (add) add.onclick = async () => {
       const title = sec.querySelector("#tkTitle").value, who = sec.querySelector("#tkWho").value, docType = sec.querySelector("#tkDoc").value;
       add.disabled = true;
-      try { await createTask({ title, assignedTo: who, docType }, user); }
+      let taskId = "";
+      try {
+        taskId = await createTask({ title, assignedTo: who, docType }, user);
+        let photoFailed = "";
+        for (const file of creationPics) {
+          try { await taskPhotos.add(taskId, await compressImage(file), user); }
+          catch (err) { photoFailed = errText(err); break; }
+        }
+        if (photoFailed) say("Task made, but a photo could not be saved (" + photoFailed + ").");
+        else say(creationPics.length ? "Task and photos sent to Approval." : "Task made and sent to Approval.");
+      }
       catch (err) { add.disabled = false; say(failText(err)); redraw(); return; }
-      say("Task made and sent to Approval.");
       redraw();
     };
 
     // ---- the buttons on the cards ----
     sec.addEventListener("click", async e => {
+      const tkPhotoRemove = e.target.closest("[data-tk-photo-remove]");
+      if (tkPhotoRemove) {
+        creationPics.splice(+tkPhotoRemove.dataset.tkPhotoRemove, 1);
+        drawCreationPics();
+        return;
+      }
+
+      const taskPhotoButton = e.target.closest("[data-task-photo]");
+      if (taskPhotoButton) {
+        const card = taskPhotoButton.closest("[data-task]");
+        if (!card) return;
+        if (taskPhotoButton.dataset.taskPhoto === "file") {
+          card.querySelector("[data-task-file]").click();
+        } else {
+          const t = tasks.find(x => x.id === card.dataset.task);
+          if (!t) return;
+          const msg = card.querySelector(`[data-photo-msg="${CSS.escape(t.id)}"]`);
+          try {
+            const blob = await takePhoto();
+            if (!blob) return;
+            if (!taskPhotos.cache.has(t.id)) taskPhotos.cache.set(t.id, await taskPhotos.get(t.id));
+            if ((taskPhotos.cache.get(t.id) || []).length >= MAX_PHOTOS) {
+              if (msg) msg.textContent = `Up to ${MAX_PHOTOS} photos per task.`;
+              return;
+            }
+            if (msg) msg.textContent = "Saving...";
+            await taskPhotos.add(t.id, await compressImage(blob), user);
+            showLoadedPhotos(t.id, taskPhotos.cache.get(t.id) || [], true);
+            if (msg) msg.textContent = "Photo saved.";
+          } catch (err) {
+            if (msg) msg.textContent = errText(err);
+          }
+        }
+        return;
+      }
+
+      const taskPhotoRemove = e.target.closest("[data-task-photo-remove]");
+      if (taskPhotoRemove) {
+        const card = taskPhotoRemove.closest("[data-task]");
+        const t = card && tasks.find(x => x.id === card.dataset.task);
+        if (!t || !confirm("Remove this photo?")) return;
+        const msg = card.querySelector(`[data-photo-msg="${CSS.escape(t.id)}"]`);
+        try {
+          await taskPhotos.remove(t.id, +taskPhotoRemove.dataset.taskPhotoRemove);
+          showLoadedPhotos(t.id, taskPhotos.cache.get(t.id) || [], true);
+          if (msg) msg.textContent = "Photo removed.";
+        } catch (err) {
+          if (msg) msg.textContent = errText(err);
+        }
+        return;
+      }
+
       // Create / Open the document that belongs to the task (Sir JC, or the assigned Jayson or CJ)
       const docBtn = e.target.closest("[data-doc]");
       if (docBtn && sec.contains(docBtn)) {
@@ -181,6 +338,18 @@ export const tasksPage = {
       if (!b || !sec.contains(b)) return;
       const card = b.closest("[data-task]"), t = card && tasks.find(x => x.id === card.dataset.task), act = b.dataset.act;
       if (!t) return;
+
+      // NEW: "Show earlier comments" / "Show fewer comments". It only flips a class, so nothing redraws
+      // and anything someone is typing stays put.
+      if (act === "more") {
+        const ul = card.querySelector(".tk-cl");
+        if (!ul) return;
+        const open = ul.classList.toggle("open");
+        if (open) openComments.add(t.id); else openComments.delete(t.id);
+        b.textContent = open ? "Show fewer comments" : b.dataset.label;
+        return;
+      }
+
       const buttons = card.querySelectorAll("button");
 
       if (act === "comment") {
@@ -226,6 +395,33 @@ export const tasksPage = {
       card.querySelectorAll("[data-typed]").forEach(x => { x.value = ""; });
       say(DONE[act](t));
       redraw();
+    });
+
+    sec.addEventListener("change", async e => {
+      const input = e.target.closest("[data-task-file]");
+      if (!input || !sec.contains(input)) return;
+      const card = input.closest("[data-task]");
+      const t = card && tasks.find(x => x.id === card.dataset.task);
+      if (!t) return;
+      const msg = card.querySelector(`[data-photo-msg="${CSS.escape(t.id)}"]`);
+      const files = [...input.files];
+      input.value = "";
+      if (!taskPhotos.cache.has(t.id)) taskPhotos.cache.set(t.id, await taskPhotos.get(t.id));
+      for (const file of files) {
+        if ((taskPhotos.cache.get(t.id) || []).length >= MAX_PHOTOS) {
+          if (msg) msg.textContent = `Up to ${MAX_PHOTOS} photos per task.`;
+          break;
+        }
+        try {
+          if (msg) msg.textContent = "Saving...";
+          await taskPhotos.add(t.id, await compressImage(file), user);
+          showLoadedPhotos(t.id, taskPhotos.cache.get(t.id) || [], true);
+          if (msg) msg.textContent = "Photo saved.";
+        } catch (err) {
+          if (msg) msg.textContent = errText(err);
+          break;
+        }
+      }
     });
   }
 };

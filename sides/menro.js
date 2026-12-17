@@ -120,6 +120,24 @@ function todaySchedule(events) {
   ).join("") + `</ul>`;
 }
 
+// NEW: greeting banner at the top of the dashboard (uses Philippine time)
+function welcomeBanner(user, waiting, fwd) {
+  const hour = Number(new Date().toLocaleString("en-US", { timeZone: "Asia/Manila", hour: "numeric", hour12: false })) % 24;
+  const hello = hour < 12 ? "Good morning" : hour < 18 ? "Good afternoon" : "Good evening";
+  const date = new Date().toLocaleDateString("en-PH", { weekday: "long", year: "numeric", month: "long", day: "numeric", timeZone: "Asia/Manila" });
+  const bits = [];
+  if (waiting) bits.push(waiting + (waiting === 1 ? " letter is" : " letters are") + " waiting for review");
+  if (fwd) bits.push(fwd + (fwd === 1 ? " was" : " were") + " forwarded to you");
+  const line = bits.length ? bits.join(", and ") + "." : "You're all caught up. Nothing is waiting right now.";
+  return `<div class="welcome">
+    <div>
+      <small>${esc(date)}</small>
+      <b class="welcome-title">${hello}${user && user.name ? ", " + esc(user.name) : ""}</b>
+      <p class="welcome-text">${line}</p>
+    </div>
+  </div>`;
+}
+
 // the "All letters" page, with a status dropdown
 function allLetters(sec, ctx) {
   const base = ctx.letters.filter(l => l.status !== "Archive");
@@ -140,7 +158,7 @@ export const pages = [
       const fwd = letters.filter(l => l.status !== "Archive" && isForwarded(l)).length;
       const card = (cls, n, text, to, filter) =>
         `<button type="button" class="stat${cls}" data-go="${to}"${filter ? ` data-f="${filter}"` : ""}><b>${n}</b>${text}</button>`;
-      page(sec, "Dashboard", "", `<div class="stats">` +
+      page(sec, "Dashboard", "", welcomeBanner(user, c("For Review"), fwd) + `<div class="stats">` +   // NEW: banner added before the stat cards
         STATUSES.map((s, i) => card(i === 0 ? " wait" : "", c(s), s, s === "Archive" ? "archive" : "all", s === "Archive" ? "" : s)).join("") +
         card("", fwd, "Forwarded to you", "final", "") + `</div>
         <div class="two">

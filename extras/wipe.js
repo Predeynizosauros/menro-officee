@@ -15,7 +15,7 @@ const GROUPS = [
   ["Payroll yearly budget", ["payrollBudgets"]],
   ["Budget expenses", ["budgetExpenses"]],
   ["Budget lines", ["budgetLines"]],
-  ["Tasks", ["tasks"]]
+  ["Tasks", ["taskFlow", "taskPhotos", "tasks"]]
 ];
 // "settings" is NOT here on purpose (it holds the default signatures).
 

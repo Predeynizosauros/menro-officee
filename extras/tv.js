@@ -82,14 +82,24 @@ export function openTV(first, { kiosk = false } = {}) {
     },
     sched() {
       const t = today(), tm = addDays(t, 1);
+      const nextEvents = data.events
+        .filter(v => v.status !== "Cancelled" && v.date >= t)
+        .sort(byTime)
+        .filter(v => v.date > t || nowIn(v) || !v.startTime || mins(v.startTime) >= nowMin())
+        .slice(0, 1);
+      const nextUp = nextEvents.length
+        ? (() => {
+          const v = nextEvents[0];
+          return `<div class="tvx-next"><span>Next up</span><b>${esc(v.title)}</b><em>${fmtEvDay(v.date)} &middot; ${v.startTime ? fmtT(v.startTime) : "All day"}${v.location ? " &middot; " + esc(v.location) : ""}</em></div>`;
+        })()
+        : "";
       const col = (title, type) => {
         const mine = v => v.status !== "Cancelled" && (v.type === type || v.type === "shared"), list = f => data.events.filter(v => mine(v) && f(v.date)).sort(byTime);
         const item = (v, day) => { const now = nowIn(v); return `<div class="tvx-ev${now ? " now" : ""}"><time>${day ? fmtEvDay(v.date) + "<br>" : ""}${v.startTime ? fmtT(v.startTime) : "All day"}</time><div><b>${esc(v.title)}</b>${v.location ? `<span>${esc(v.location)}</span>` : ""}${v.type === "shared" ? "<span>Shared activity</span>" : ""}</div>${now ? "<em>Happening now</em>" : ""}</div>`; };
         const a = list(d => d === t), b = list(d => d === tm), c = list(d => d > tm).slice(0, 6);
         return `<div class="tvx-col"><h3>${title}</h3><h4>Today</h4>${a.map(v => item(v)).join("") || "<p>No activities today.</p>"}${b.length ? `<h4>Tomorrow</h4>${b.map(v => item(v)).join("")}` : ""}${c.length ? `<h4>Coming up</h4>${c.map(v => item(v, 1)).join("")}` : ""}</div>`;
       };
-      return { title: "Schedule", body: `<div class="tvx-cols">${col("MENRO", "head")}${col("Department Activities", "department")}</div>` };
-    },
+      return { title: "Schedule", body: nextUp + `<div class="tvx-cols">${col("MENRO", "head")}${col("Department Activities", "department")}</div>` };    },
     pr() {
       const list = activePR();
       return { title: "PRs & Reimbursements (" + list.length + ")", body: list.map(p => `<div class="tvx-row"><div class="tvx-main1"><b>${esc(p.title)}</b><span>${esc(kind(p))}${p.prNo ? " &middot; AIP Code " + esc(p.prNo) : ""}</span></div><div class="tvx-meta"><em class="tvx-badge" data-s="pr">${esc(p.office)}</em><span>Updated ${fmtWhen(p.updatedAt)}</span></div></div>`).join("") || empty("No purchase requests or reimbursements in progress.") };
@@ -118,6 +128,8 @@ export function openTV(first, { kiosk = false } = {}) {
     cur = k;
     q("#tvMain").innerHTML = `<section class="tvx-screen"><h2 class="tvx-h" id="tvH"></h2><div class="tvx-scroll" id="tvScroll"><div id="tvBody"></div></div></section>`;
     fill();
+    q(".tvx-screen").classList.add("fresh");                                   // NEW: rows slide in only when a screen first appears
+    setTimeout(() => { const s = q(".tvx-screen"); if (s) s.classList.remove("fresh"); }, 1500);
     const sc = q("#tvScroll"), over = sc.scrollHeight - sc.clientHeight;
     dwell = over > 2 ? Math.min(90, DWELL + over / 30 + 8) : DWELL;          // a long list gets more time to scroll
     elapsed = 0;

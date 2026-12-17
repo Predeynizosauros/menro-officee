@@ -389,6 +389,24 @@ service cloud.firestore {
         && d.get('updatedAt', '') is string
         && d.updatedAt.size() <= 40;
     }
+    function taskPhotoAuthorized(taskId) {
+      let task = /databases/$(database)/documents/taskFlow/$(taskId);
+      return exists(task)
+        && (isMenro() || isApproval()
+            || (((isArchiving() || isCj() || isAlan() || isZeus())
+                 && get(task).data.assignedTo == myName())));
+    }
+    function validTaskPhotoCreate() {
+      let d = request.resource.data;
+      return d.keys().hasAll(['refId', 'n', 'data', 'createdBy', 'createdAt'])
+        && d.keys().hasOnly(['refId', 'n', 'data', 'createdBy', 'createdAt'])
+        && d.refId is string && d.refId.size() > 0
+        && d.n is int && d.n >= 1 && d.n <= 5
+        && d.data is string && d.data.size() > 0 && d.data.size() < 900000
+        && d.createdBy == myName()
+        && d.createdAt is string && d.createdAt.size() <= 40
+        && taskPhotoAuthorized(d.refId);
+    }
     // EDITED: a new task may also carry docType, the document the task needs (optional).
     // It is set once when Sir JC makes the task. No update rule lets it change afterwards.
     function validTaskCreate() {
@@ -702,6 +720,15 @@ service cloud.firestore {
         || (isMenro() && taskTrashOnly())
         || (isMenro() && taskRestoreOnly());
       allow delete: if isMenro();
+    }
+
+    match /taskPhotos/{id} {
+      allow read: if isMenro() || isApproval()
+        || (((isInspector() || isAlan() || isZeus()) && exists(/databases/$(database)/documents/taskFlow/$(resource.data.refId))
+             && get(/databases/$(database)/documents/taskFlow/$(resource.data.refId)).data.assignedTo == myName()));
+      allow create, update: if validTaskPhotoCreate();
+      allow delete: if (isMenro() || isApproval() || isInspector() || isAlan() || isZeus())
+        && taskPhotoAuthorized(resource.data.refId);
     }
 
     // Tasks and settings: Sir JC only
