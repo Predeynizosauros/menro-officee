@@ -10,9 +10,8 @@ import { softDelete } from "./trash.js";
 const COL = "taskFlow";
 const str = v => String(v || "");
 
-// The only people a task can be given to. These are the account NAMES from core/auth.js.
-// Jayson and CJ share the "archiving" role, so a task is matched to a person by name, not by role.
-export const ASSIGNEES = ["Jayson", "CJ", "Alan", "Zeus"];
+// Every operational office account can receive a task. TV and receiving/Jem are excluded.
+export const ASSIGNEES = ["Sir JC", "Jean", "Raiza", "Jayson", "CJ", "Alan", "Zeus"];
 
 // The document a task may need. Sir JC picks it when he makes the task (optional).
 // DOC_TYPES = the choices (key -> label). DOC_KIND = the "kind" the saved document has in the documents collection.
@@ -59,8 +58,11 @@ export const canMove = (t, to, user) => FLOW.some(f =>
 
 // Is the task waiting for this person? (the tracker page and the alerts both use this)
 export function waitingOn(t, user) {
-  if (user.role === "menro") return t.stage === "For checking";
-  if (user.role === "approval") return ["Monitoring", "Returned", "For archiving"].includes(t.stage);
+  if (user.role === "menro") return t.stage === "For checking" || (t.stage === "With assignee" && isAssignee(t, user));
+  if (user.role === "approval") {
+    if (t.stage === "With assignee" && isAssignee(t, user)) return true;
+    return ["Monitoring", "Returned", "For archiving"].includes(t.stage);
+  }
   return t.stage === "With assignee" && isAssignee(t, user);
 }
 

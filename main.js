@@ -143,7 +143,7 @@ onUser(u => {
     stopInv = watchInventory(x => { inventory = x; draw(true); }, bad("inventoryItems"));
     stopTruck = watchTrucks(x => { trucks = x; draw(true); }, bad("trucks"));
   }
-  // NEW: the task flow. Sir JC and Jean get every task; Jayson, CJ, Alan and Zeus only the ones given to them (see core/tasks.js)
+  // NEW: the task flow. Sir JC and the approval accounts get every task; Jayson, CJ, Alan and Zeus only the ones given to them (see core/tasks.js)
   if (TASK_ROLES.includes(u.role)) {
     tasks = [];
     stopTask = watchTasks(u, x => { tasks = x; tasksReady = true; refreshAlerts(); draw(true); }, bad("taskFlow"));

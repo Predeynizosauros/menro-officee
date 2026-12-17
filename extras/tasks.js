@@ -18,14 +18,21 @@ import { startReport, openReport } from "./report.js";
 
 const LATE_DAYS = 3;     // a task that stays this long (or longer) in one stage gets an amber age tag
 const SHOW_MAX = 30;     // how many archived tasks to list
-const FEW_COMMENTS = 3;  // NEW: how many of the newest comments each card shows before "Show earlier"
+const FEW_COMMENTS = 3;  // how many of the newest comments each card shows before "Show earlier"
 const taskPhotos = photoStore("taskPhotos");
 
 // the last message, so it is still there after the page redraws
 const flash = { text: "", at: 0 };
 
-// NEW: which tasks have their older comments opened, so it stays that way after the page redraws
+// which tasks have their older comments opened, so it stays that way after the page redraws
 const openComments = new Set();
+
+// NEW: which tab is showing ("mine", "rest" or "arch"). Empty until the first time the page is drawn.
+let tab = "";
+
+// NEW: cards the person opened or closed by hand (task id -> true/false).
+// A card with no entry here uses its default: open if it is waiting for you, closed if not.
+const cardState = new Map();
 
 // ---- small helpers ----
 const hist = t => (Array.isArray(t.stageHistory) ? t.stageHistory : []);
@@ -55,7 +62,7 @@ function actionsHtml(t, user) {
 }
 
 // comments: the list, plus a box for the people who may write (not once the task is archived)
-// NEW: only the newest FEW_COMMENTS show at first. The older ones are still in the page but hidden
+// Only the newest FEW_COMMENTS show at first. The older ones are still in the page but hidden
 // (class "old"), and the "Show earlier" button reveals them without redrawing anything.
 function commentsHtml(t, user) {
   const cs = Array.isArray(t.comments) ? t.comments : [];
@@ -101,7 +108,10 @@ function photosHtml(t, user) {
   </div>`;
 }
 
-function cardHtml(t, user, docs = []) {
+// NEW: the card is now a slim header row (always visible) plus a body that opens and closes.
+// The body is still in the page when closed (just hidden), so photos keep loading and anything
+// someone has typed in a comment box is not lost.
+function cardHtml(t, user, docs = [], waiting = false) {
   const days = daysAt(t), archived = t.stage === "Archived";
   const age = archived ? "" : days === 0 ? "Moved today" : days === 1 ? "1 day at this stage" : days + " days at this stage";
   const h = hist(t), ev = h[h.length - 1];
@@ -111,20 +121,33 @@ function cardHtml(t, user, docs = []) {
     ? `<p class="tk-last">Last move: ${esc(ev.by)} sent it to "${esc(STAGE_LABEL[ev.to] || ev.to)}" on ${esc(when(ev.at))}.</p>` : "";
   const deleteButton = user.role === "menro"
     ? `<button type="button" class="btn alt lw-danger" data-act="delete">Delete task</button>` : "";
-  return `<article class="tk-card" data-task="${esc(t.id)}" data-s="${esc(t.stage)}">
-    <div class="tk-top" data-flag="${esc(t.id)}">
+  const nComments = Array.isArray(t.comments) ? t.comments.length : 0;
+  const open = cardState.has(t.id) ? cardState.get(t.id) : waiting;      // waiting for you = open by default
+  return `<article class="tk-card${open ? " open" : ""}" data-task="${esc(t.id)}" data-s="${esc(t.stage)}">
+    <div class="tk-top" data-flag="${esc(t.id)}" data-toggle role="button" tabindex="0" aria-expanded="${open}">
       <div class="tk-head"><div class="tk-title">${esc(t.title || "(no name)")}</div>
-        <div class="tk-sub">Assigned to <b>${esc(t.assignedTo || "?")}</b> &middot; made by ${esc(t.createdBy || "?")} on ${esc(when(t.createdAt))}</div></div>
+        <div class="tk-sub">Assigned to <b>${esc(t.assignedTo || "?")}</b></div></div>
       <span class="tk-stg" data-s="${esc(t.stage)}">${esc(STAGE_LABEL[t.stage] || t.stage)}</span>
+      <span class="tk-chev" aria-hidden="true"></span>
     </div>
-    <div class="tk-meta"><span>With: <b>${archived ? "nobody (archived)" : esc(holder(t))}</b></span>${age ? `<span class="tk-age${days >= LATE_DAYS ? " late" : ""}">${age}</span>` : ""}</div>
-    ${note}${last}${docHtml(t, user, docs)}${photosHtml(t, user)}${actionsHtml(t, user)}${commentsHtml(t, user)}
-    ${deleteButton ? `<div class="tk-btns" style="margin-top:12px">${deleteButton}</div>` : ""}
+    <div class="tk-meta"><span>With: <b>${archived ? "nobody (archived)" : esc(holder(t))}</b></span>${age ? `<span class="tk-age${days >= LATE_DAYS ? " late" : ""}">${age}</span>` : ""}${nComments ? `<span class="tk-cc">\u{1F4AC} ${nComments}</span>` : ""}</div>
+    <div class="tk-body">
+      <p class="tk-by">Made by ${esc(t.createdBy || "?")} on ${esc(when(t.createdAt))}</p>
+      ${note}${last}${docHtml(t, user, docs)}${photosHtml(t, user)}${actionsHtml(t, user)}${commentsHtml(t, user)}
+      ${deleteButton ? `<div class="tk-btns" style="margin-top:12px">${deleteButton}</div>` : ""}
+    </div>
   </article>`;
 }
 
-const section = (title, list, user, empty, docs) =>
-  `<div class="tk-sec"><h3>${title} (${list.length})</h3>${list.length ? list.map(t => cardHtml(t, user, docs)).join("") : `<p class="empty">${empty}</p>`}</div>`;
+// NEW: the tab buttons, with a count on each
+const TABS = [["mine", "Waiting for you"], ["rest", "In progress"], ["arch", "Archived"]];
+const tabsHtml = (counts, active) =>
+  `<div class="tk-tabs" role="tablist">${TABS.map(([k, name]) =>
+    `<button type="button" role="tab" class="tk-tab${k === active ? " on" : ""}" data-tab="${k}" aria-selected="${k === active}">${name}<b>${counts[k]}</b></button>`).join("")}</div>`;
+
+// NEW: one list per tab. All three are drawn, only the active one is shown.
+const panel = (key, list, user, empty, docs, active) =>
+  `<div class="tk-panel${active ? " on" : ""}" data-panel="${key}">${list.length ? list.map(t => cardHtml(t, user, docs, key === "mine")).join("") : `<p class="empty">${empty}</p>`}</div>`;
 
 const TO = { toAssignee: "With assignee", toCheck: "For checking", done: "Monitoring", return: "Returned", okay: "For archiving", archive: "Archived" };
 const DONE = {
@@ -157,6 +180,9 @@ export const tasksPage = {
     const rest = tasks.filter(t => !waitingOn(t, user) && t.stage !== "Archived").sort(byNew);
     const arch = tasks.filter(t => t.stage === "Archived").sort(byNew).slice(0, SHOW_MAX);
 
+    // NEW: the first time, open on "Waiting for you" if there is something there, otherwise "In progress"
+    if (!TABS.some(([k]) => k === tab)) tab = mine.length ? "mine" : "rest";
+
     const sub = user.role === "menro" ? "Make a task and send it to Approval. They follow it up until the report is ready for your check."
       : user.role === "approval" ? "Follow each task, send it to the assigned person, and pass the finished report to Sir JC."
       : "Tasks given to you. When your report is done, tap Report done and it goes back to Approval.";
@@ -174,10 +200,12 @@ export const tasksPage = {
       : "";
     const msg = Date.now() - flash.at < 8000 && flash.text ? `<p class="tk-msg" role="status">${esc(flash.text)}</p>` : "";
 
+    // NEW: tabs plus three lists, instead of three long sections stacked on the page
     page(sec, "Tasks", sub, msg + form
-      + section("Waiting for you", mine, user, "Nothing is waiting for you right now.", documents)
-      + section("In progress", rest, user, "No other tasks in progress.", documents)
-      + (arch.length ? section("Archived", arch, user, "", documents) : ""));
+      + tabsHtml({ mine: mine.length, rest: rest.length, arch: arch.length }, tab)
+      + panel("mine", mine, user, "Nothing is waiting for you right now.", documents, tab === "mine")
+      + panel("rest", rest, user, "No other tasks in progress.", documents, tab === "rest")
+      + panel("arch", arch, user, "Nothing has been archived yet.", documents, tab === "arch"));
 
     const say = text => { flash.text = text; flash.at = Date.now(); };
 
@@ -264,8 +292,47 @@ export const tasksPage = {
       redraw();
     };
 
+    // NEW: open or close one card. It only flips a class (no redraw), so typing is never lost.
+    // The "tkUi" mark on the event makes sure it happens once, even if the page was drawn more than once.
+    const flip = (e, head) => {
+      if (e.tkUi) return;
+      e.tkUi = true;
+      const card = head.closest("[data-task]");
+      if (!card) return;
+      const open = !card.classList.contains("open");
+      card.classList.toggle("open", open);
+      head.setAttribute("aria-expanded", String(open));
+      cardState.set(card.dataset.task, open);
+    };
+    sec.addEventListener("keydown", e => {
+      if (e.key !== "Enter" && e.key !== " ") return;
+      const head = e.target.closest("[data-toggle]");
+      if (!head || e.target !== head || !sec.contains(head)) return;
+      e.preventDefault();
+      flip(e, head);
+    });
+
     // ---- the buttons on the cards ----
     sec.addEventListener("click", async e => {
+      // NEW: switch tab (no redraw, it only changes which list is showing)
+      const tabBtn = e.target.closest("[data-tab]");
+      if (tabBtn && sec.contains(tabBtn)) {
+        if (e.tkUi) return;
+        e.tkUi = true;
+        tab = tabBtn.dataset.tab;
+        sec.querySelectorAll(".tk-tab").forEach(b => {
+          const on = b.dataset.tab === tab;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-selected", String(on));
+        });
+        sec.querySelectorAll(".tk-panel").forEach(p => p.classList.toggle("on", p.dataset.panel === tab));
+        return;
+      }
+
+      // NEW: click on a card's header row to open or close it
+      const head = e.target.closest("[data-toggle]");
+      if (head && sec.contains(head)) { flip(e, head); return; }
+
       const tkPhotoRemove = e.target.closest("[data-tk-photo-remove]");
       if (tkPhotoRemove) {
         creationPics.splice(+tkPhotoRemove.dataset.tkPhotoRemove, 1);
@@ -339,7 +406,7 @@ export const tasksPage = {
       const card = b.closest("[data-task]"), t = card && tasks.find(x => x.id === card.dataset.task), act = b.dataset.act;
       if (!t) return;
 
-      // NEW: "Show earlier comments" / "Show fewer comments". It only flips a class, so nothing redraws
+      // "Show earlier comments" / "Show fewer comments". It only flips a class, so nothing redraws
       // and anything someone is typing stays put.
       if (act === "more") {
         const ul = card.querySelector(".tk-cl");
@@ -393,6 +460,7 @@ export const tasksPage = {
       try { await moveTask(t, TO[act], user, note); }
       catch (err) { buttons.forEach(x => { x.disabled = false; }); say(failText(err)); redraw(); return; }
       card.querySelectorAll("[data-typed]").forEach(x => { x.value = ""; });
+      cardState.delete(t.id);                                        // NEW: after a move, the card goes back to its default (open if it is waiting for you)
       say(DONE[act](t));
       redraw();
     });

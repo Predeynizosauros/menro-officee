@@ -330,12 +330,14 @@ service cloud.firestore {
     // ---- Task flow (taskFlow) ----
     // Flow: Monitoring (Jean) -> With assignee -> Monitoring -> For checking (Sir JC) -> For archiving (Jean) -> Archived.
     // Sir JC can also send it back: For checking -> Returned (note required, waits for Jean) -> With assignee -> Monitoring.
-    // The assigned person is one of Jayson, CJ, Alan or Zeus, saved by NAME in assignedTo.
+    // The assigned person is an operational office account, saved by NAME in assignedTo.
+    // Jem and the TV display account cannot receive tasks.
     function taskNow()  { return resource.data.get('stage', ''); }
     function taskNext() { return request.resource.data.get('stage', ''); }
-    // True when the task in the database is assigned to the person who is logged in (and they are one of the four).
+    // True when the task in the database is assigned to the person who is logged in.
     function taskMine() {
-      return (isArchiving() || isCj() || isAlan() || isZeus()) && resource.data.assignedTo == myName();
+      return (isMenro() || isApproval() || isArchiving() || isCj() || isAlan() || isZeus())
+        && resource.data.assignedTo == myName();
     }
     // A stage move may change ONLY these fields. It must add exactly one history entry, keep the old ones,
     // and the new entry must say who moved it, from where and to where.
@@ -414,7 +416,7 @@ service cloud.firestore {
       return d.keys().hasAll(['title', 'assignedTo', 'stage', 'stageNote', 'stageHistory', 'comments', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && d.keys().hasOnly(['title', 'assignedTo', 'docType', 'stage', 'stageNote', 'stageHistory', 'comments', 'createdBy', 'createdAt', 'updatedBy', 'updatedAt'])
         && d.title is string && d.title.size() > 0 && d.title.size() <= 120
-        && d.assignedTo in ['Jayson', 'CJ', 'Alan', 'Zeus']
+        && d.assignedTo in ['Sir JC', 'Jean', 'Raiza', 'Jayson', 'CJ', 'Alan', 'Zeus']
         && d.get('docType', '') in ['', 'inspection', 'outgoing', 'report']
         && d.stage == 'Monitoring'
         && d.stageNote == ''
@@ -696,8 +698,8 @@ service cloud.firestore {
       }
     }
 
-    // The task flow. Sir JC makes tasks (with an optional docType). Sir JC and Jean can read them all; Jayson, CJ, Alan and Zeus
-    // can read only the tasks assigned to them. Each move is allowed only for the person it belongs to
+    // The task flow. Sir JC makes tasks (with an optional docType). Sir JC and the approval accounts can read them all;
+    // Jayson, CJ, Alan and Zeus can read only the tasks assigned to them. Each move is allowed only for the person it belongs to
     // (the same moves as FLOW in core/tasks.js). Comments can be added by Sir JC, Jean and the assigned person
     // until the task is Archived. Only Sir JC can delete.
     match /taskFlow/{id} {
